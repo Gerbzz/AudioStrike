@@ -1,19 +1,19 @@
 {
   "id": "soundcraft",
-  "name": "SoundCraft",
+  "name": "AudioStrike",
   "upgradeCode": "EE53D3E5-D0AE-40F9-808D-9417FDEBF61A",
   "sources": [
     "soundcraft.wxs"
   ],
-  "icon": "assets/app-icon/soundcraft.ico",
+  "icon": "assets/branding/AudioStrike.ico",
   "localization": [],
   "extensions": [
     "UI"
   ],
   "payloads": [
     "NOTICE",
-    "soundcraft-cli.exe",
-    "soundcraft.exe"
+    "audiostrike-cli.exe",
+    "audiostrike.exe"
   ],
   "registry": [
     [

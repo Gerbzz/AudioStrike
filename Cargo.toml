@@ -8,7 +8,7 @@ version = "0.21.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
-repository = "https://github.com/storytold/soundcraft"
+repository = "https://github.com/Gerbzz/AudioStrike"
 
 [workspace.dependencies]
 craft-score = { git = "https://github.com/storytold/craft-libs", rev = "abe14c9628064da59e386335f6ae2a4ecc97b016" }

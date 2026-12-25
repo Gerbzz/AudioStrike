@@ -1118,7 +1118,7 @@ pub fn run_ui_command(app: &mut SoundApp, id: &str, p: &Value) -> Option<Result<
             // A Nightly launch has no in-app updater, so say where its updates come from instead of
             // reporting a check that will never run.
             if !app.update_services_allowed() {
-                let message = "SoundCraft Nightly is updated by ArtCraft Launcher; this build has no update check".to_owned();
+                let message = "AudioStrike updates are managed via PWDS Strike Launcher; this build has no built-in update check.".to_owned();
                 app.ui.say(message.clone());
                 return Some(Err(message));
             }
@@ -1522,7 +1522,7 @@ mod tests {
         app.set_update_services_for_test(false);
         let refused = app.run("app.checkForUpdates", json!({}));
         let message = refused.unwrap_err();
-        assert!(message.contains("ArtCraft Launcher"), "unexpected refusal: {message}");
+        assert!(message.contains("PWDS Strike Launcher"), "unexpected refusal: {message}");
         assert_eq!(app.ui.status, message);
         assert!(app.run("help.checkForUpdates", json!({})).is_err());
     }

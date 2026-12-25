@@ -78,11 +78,11 @@ fn user_settings_dir(
     config_dir: impl FnOnce() -> Option<std::path::PathBuf>,
 ) -> Option<std::path::PathBuf> {
     let on = |v: std::ffi::OsString| matches!(v.to_string_lossy().trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes");
-    if env("SOUNDCRAFT_NO_PREFS").is_some_and(on) {
+    if env("AUDIOSTRIKE_NO_PREFS").or_else(|| env("SOUNDCRAFT_NO_PREFS")).is_some_and(on) {
         return None;
     }
     let nightly = build_channel.is_some_and(|c| c.trim().eq_ignore_ascii_case("nightly-v1")) || exe_name.to_ascii_lowercase().contains("nightly");
-    if nightly && env("SOUNDCRAFT_CONFIG_DIR").is_none() {
+    if nightly && env("AUDIOSTRIKE_CONFIG_DIR").or_else(|| env("SOUNDCRAFT_CONFIG_DIR")).is_none() {
         return None;
     }
     config_dir()

@@ -332,18 +332,18 @@ fn refusal_dialog(flavor: build_flavor::BuildFlavor, desktop_session: bool, maco
 /// desktop session: a Nightly build started from a file manager has no console to read. macOS keeps
 /// the console line, because a modal before its event loop never appears.
 fn report_launch_profile_error(error: &str) {
-    eprintln!("SoundCraft launch profile: {error}");
+    eprintln!("AudioStrike launch profile: {error}");
     let desktop_session = cfg!(windows)
         || cfg!(target_os = "macos")
         || (cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].into_iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())));
     if refusal_dialog(build_flavor::COMPILED, desktop_session, cfg!(target_os = "macos")) {
         if let Err(error) = initialize_nightly_process_identity() {
-            eprintln!("SoundCraft launch profile: {error}");
+            eprintln!("AudioStrike launch profile: {error}");
             return;
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let _ = rfd::MessageDialog::new()
-            .set_title("SoundCraft Nightly")
+            .set_title("AudioStrike Nightly")
             .set_description(error)
             .set_level(rfd::MessageLevel::Error)
             .set_buttons(rfd::MessageButtons::Ok)
@@ -360,7 +360,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // process identity, IPC or any window, even in environments without HOME/LOCALAPPDATA.
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && build_flavor::version_query(&argv) {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "SoundCraft {}", build_flavor::version(build_flavor::COMPILED, env!("SOUNDCRAFT_BUILT_VERSION")));
+        let _ = writeln!(std::io::stdout(), "AudioStrike {}", build_flavor::version(build_flavor::COMPILED, env!("SOUNDCRAFT_BUILT_VERSION")));
         return None;
     }
     let early = launch_profile::prepare(argv).unwrap_or_else(|error| {
@@ -371,7 +371,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     // `craft_nightly::prepare_launch` skips root validation and profile installation for version queries.
     if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && early.is_version_query() {
         use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), "SoundCraft {}", build_flavor::version(build_flavor::COMPILED, env!("SOUNDCRAFT_BUILT_VERSION")));
+        let _ = writeln!(std::io::stdout(), "AudioStrike {}", build_flavor::version(build_flavor::COMPILED, env!("SOUNDCRAFT_BUILT_VERSION")));
         return None;
     }
     if let Err(error) = initialize_nightly_process_identity() {

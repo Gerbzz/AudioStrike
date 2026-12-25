@@ -1,0 +1,31 @@
+{
+  "id": "audiostrike",
+  "name": "AudioStrike",
+  "repo": "Gerbzz/AudioStrike",
+  "publisher": "Pro Web Dev Solutions (PWDS Strike)",
+  "category": "audio",
+  "lane": "bucket_a",
+  "upstream": "https://github.com/storytold/soundcraft",
+  "upstream_commit": "ec56f1882eddb4d624ae23f07ee0e931a9683087",
+  "upstream_tag": "v0.21.0",
+  "version": "0.21.0",
+  "stack": "rust-egui-eframe",
+  "binary_name": "audiostrike.exe",
+  "cli_binary_name": "audiostrike-cli.exe",
+  "portable_zip_pattern": "AudioStrike-windows-x64.zip",
+  "appdata_dir": "%APPDATA%\\AudioStrike",
+  "config_dir_env": "AUDIOSTRIKE_CONFIG_DIR",
+  "portable_marker": "portable.txt",
+  "portable_data_dir": "AudioStrikeData",
+  "release_workflow": ".github/workflows/release-windows.yml",
+  "file_associations": [
+    ".scraft",
+    ".wav",
+    ".aif",
+    ".aiff",
+    ".flac",
+    ".mp3",
+    ".mid",
+    ".midi"
+  ]
+}

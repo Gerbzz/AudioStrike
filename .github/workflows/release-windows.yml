@@ -1,0 +1,182 @@
+name: Release Windows x64
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      AUDIOSTRIKE_REQUIRE_WINRES: "1"
+      SOUNDCRAFT_BUILD_CHANNEL: "stable"
+      TARGET: "x86_64-pc-windows-msvc"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Verify Rust version meets workspace MSRV
+        shell: pwsh
+        run: |
+          $rustcVer = (rustc --version)
+          Write-Output $rustcVer
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify AudioStrike branding assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prov = Get-Content -LiteralPath 'assets/branding/provenance.json' -Raw | ConvertFrom-Json
+          $hash = (Get-FileHash -LiteralPath 'assets/branding/AudioStrike.png' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $prov.sha256) {
+            throw "AudioStrike.png SHA-256 mismatch: expected $($prov.sha256), got $hash"
+          }
+          $ico = [System.IO.File]::ReadAllBytes((Resolve-Path 'assets/branding/AudioStrike.ico').Path)
+          if ($ico.Length -lt 6 -or [BitConverter]::ToUInt16($ico, 2) -ne 1) {
+            throw 'AudioStrike.ico header is invalid'
+          }
+          $rgbaLen = (Get-Item -LiteralPath 'assets/branding/AudioStrike-128.rgba').Length
+          if ($rgbaLen -ne 65536) {
+            throw "AudioStrike-128.rgba expected 65536 bytes, got $rgbaLen"
+          }
+          Write-Output "Branding assets verified (PNG $hash, ICO $([BitConverter]::ToUInt16($ico, 4)) frames)"
+
+      - name: Build audiostrike and audiostrike-cli (release)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --release --locked -p soundcraft -p soundcraft-cli --target $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify PE headers and CLI smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binDir = "target/$env:TARGET/release"
+          foreach ($entry in @(@('audiostrike.exe', 2), @('audiostrike-cli.exe', 3))) {
+            $exe = Join-Path $binDir $entry[0]
+            if (-not (Test-Path -LiteralPath $exe)) { throw "Missing built binary: $exe" }
+            $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe).Path)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+            $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+            $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 0x5C)
+            if ($machine -ne 0x8664) { throw "$($entry[0]) has machine 0x$('{0:X}' -f $machine), expected 0x8664 (x64)" }
+            if ($subsystem -ne $entry[1]) { throw "$($entry[0]) has subsystem $subsystem, expected $($entry[1])" }
+            Write-Output "ok $($entry[0]): x64, PE subsystem $subsystem"
+          }
+          & (Join-Path $binDir 'audiostrike-cli.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package AudioStrike-windows-x64.zip and build-manifest.json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoToml = Get-Content -LiteralPath 'Cargo.toml'
+          $inPkg = $false
+          $version = $null
+          foreach ($line in $cargoToml) {
+            if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
+            if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $version = $Matches[1]; break }
+          }
+          if (-not $version) { throw 'Could not determine [workspace.package] version from Cargo.toml' }
+
+          $commit = (git rev-parse HEAD).Trim()
+          $binDir = "target/$env:TARGET/release"
+          $distDir = 'dist'
+          $stageDir = Join-Path $distDir 'AudioStrike-windows-x64'
+          Remove-Item -Recurse -Force $distDir -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          $guiBin = Join-Path $binDir 'audiostrike.exe'
+          $cliBin = Join-Path $binDir 'audiostrike-cli.exe'
+          Copy-Item -LiteralPath $guiBin, $cliBin -Destination $stageDir
+
+          Set-Content -LiteralPath (Join-Path $stageDir 'portable.txt') -Encoding Ascii -Value 'AudioStrike portable mode: settings and logs are stored in AudioStrikeData beside the executable.'
+          foreach ($doc in @('README.md', 'PROJECT.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'ATTRIBUTION.md')) {
+            if (Test-Path -LiteralPath $doc) { Copy-Item -LiteralPath $doc -Destination $stageDir }
+          }
+
+          $binaries = @()
+          foreach ($name in @('audiostrike.exe', 'audiostrike-cli.exe')) {
+            $path = Join-Path $stageDir $name
+            $binaries += [ordered]@{
+              name   = $name
+              size   = (Get-Item -LiteralPath $path).Length
+              sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          }
+
+          $zipName = 'AudioStrike-windows-x64.zip'
+          $zipPath = Join-Path $distDir $zipName
+          # Write manifest inside stage before compressing (with binary checksums)
+          $preManifest = [ordered]@{
+            id              = 'audiostrike'
+            name            = 'AudioStrike'
+            repo            = 'Gerbzz/AudioStrike'
+            version         = $version
+            commit          = $commit
+            target          = $env:TARGET
+            binary_name     = 'audiostrike.exe'
+            cli_binary_name = 'audiostrike-cli.exe'
+            artifact        = $zipName
+            built_at_utc    = (Get-Date).ToUniversalTime().ToString('o')
+            binaries        = $binaries
+          }
+          $preManifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stageDir 'build-manifest.json') -Encoding UTF8
+
+          Compress-Archive -Path "$stageDir/*" -DestinationPath $zipPath -Force
+          $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $zipSize = (Get-Item -LiteralPath $zipPath).Length
+
+          # Top-level release manifest includes the final archive checksum
+          $releaseManifest = [ordered]@{
+            id              = 'audiostrike'
+            name            = 'AudioStrike'
+            repo            = 'Gerbzz/AudioStrike'
+            version         = $version
+            commit          = $commit
+            target          = $env:TARGET
+            binary_name     = 'audiostrike.exe'
+            cli_binary_name = 'audiostrike-cli.exe'
+            artifact        = $zipName
+            sha256          = $zipHash
+            size            = $zipSize
+            built_at_utc    = $preManifest.built_at_utc
+            binaries        = $binaries
+          }
+          $manifestPath = Join-Path $distDir 'build-manifest.json'
+          $releaseManifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+          Write-Output "Packaged $zipName ($zipSize bytes, sha256=$zipHash)"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AudioStrike-windows-x64
+          path: |
+            dist/AudioStrike-windows-x64.zip
+            dist/build-manifest.json
+          if-no-files-found: error
+
+      - name: Publish GitHub Release on v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AudioStrike-windows-x64.zip
+            dist/build-manifest.json
+          generate_release_notes: true

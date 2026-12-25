@@ -225,7 +225,7 @@ rustPlatform.buildRustPackage {
       plug-ins. It ships with soundcraft-cli, a headless renderer, command runner and MCP server for
       AI agents.
     '';
-    homepage = "https://getartcraft.com/apps/soundcraft";
+    homepage = "https://github.com/Gerbzz/AudioStrike";
     license = with lib.licenses; [
       mit
       asl20

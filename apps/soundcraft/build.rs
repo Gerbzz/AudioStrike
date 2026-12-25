@@ -1,12 +1,12 @@
-//! Windows only: embed the app icon and version info (VERSIONINFO) into `soundcraft.exe`, so it
+//! Windows only: embed the app icon and version info (VERSIONINFO) into `audiostrike.exe`, so it
 //! shows in Explorer, the taskbar, the Start menu and Alt-Tab.
 //!
 //! On every other target this does nothing. A missing resource compiler is a warning, so a
-//! cross-compile from macOS or Linux still links, unless `SOUNDCRAFT_REQUIRE_WINRES=1` turns it
+//! cross-compile from macOS or Linux still links, unless `AUDIOSTRIKE_REQUIRE_WINRES=1` turns it
 //! into an error (for release builds).
 //!
 //! `SOUNDCRAFT_BUILD_CHANNEL=nightly-v1` compiles the isolated Nightly flavor: `cfg(soundcraft_nightly_v1)`,
-//! the Nightly icon, `ProductName "SoundCraft Nightly"` and the exact feed version as
+//! the AudioStrike icon, `ProductName "AudioStrike Nightly"` and the exact feed version as
 //! `ProductVersion` (the Launcher checks that field, not FileVersion). An unset, empty or `stable`
 //! channel is the stable build; anything else is a build error.
 
