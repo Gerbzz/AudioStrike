@@ -1,40 +1,31 @@
 //! Per-user settings and automation profile directories.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy)]
-enum Platform {
-    Mac,
-    Windows,
-    Other,
+use soundcraft_ui_egui::docking;
+
+pub(crate) use soundcraft_automation::profile::PORTABLE_MARKER;
+use soundcraft_automation::profile::Platform;
+
+/// SoundCraft's settings folder, resolved from the variable lookup `get` (see `Env::from_lookup`):
+/// a validated Nightly profile, otherwise the Stable folder `soundcraft-cli mcp` also finds
+/// (`soundcraft_automation::profile::config_dir_with`: `$SOUNDCRAFT_CONFIG_DIR`, `portable.txt`
+/// beside the executable, the platform default).
+pub fn resolve_config_dir(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    // The one place a validated Nightly profile replaces every data root: ui.json, Autosave/,
+    // Presets/ and logs/ all hang off this folder, before any of them is first used.
+    config_dir_with(Platform::current(), get, exe.as_deref().and_then(Path::parent), crate::launch_profile::current().root())
 }
 
-/// AudioStrike's settings folder. A nonempty `$AUDIOSTRIKE_CONFIG_DIR` overrides the platform default.
-/// The override is the complete directory; no application-name suffix is appended. An explicitly
-/// empty value disables the settings directory instead of falling back to a personal profile.
-pub fn config_dir() -> Option<PathBuf> {
-    let platform = if cfg!(target_os = "macos") {
-        Platform::Mac
-    } else if cfg!(windows) {
-        Platform::Windows
-    } else {
-        Platform::Other
-    };
-    config_dir_with(platform, |name| std::env::var_os(name))
-}
-
-fn config_dir_with(platform: Platform, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if let Some(dir) = env("AUDIOSTRIKE_CONFIG_DIR") {
-        return (!dir.is_empty()).then(|| PathBuf::from(dir));
+fn config_dir_with(platform: Platform, env: impl Fn(&str) -> Option<OsString>, exe_dir: Option<&Path>, nightly: Option<&Path>) -> Option<PathBuf> {
+    // The compiled Nightly flavor always selects an isolated profile (`launch_profile::prepare`),
+    // so this is the complete settings folder and never falls back to Stable data.
+    if let Some(root) = nightly {
+        return Some(root.to_path_buf());
     }
-    match platform {
-        Platform::Mac => env("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/AudioStrike")),
-        Platform::Windows => env("APPDATA").map(|a| PathBuf::from(a).join("AudioStrike")),
-        Platform::Other => {
-            env("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config"))).map(|c| c.join("audiostrike"))
-        }
-    }
+    soundcraft_automation::profile::config_dir_with(platform, env, exe_dir)
 }
 
 /// Read bounded settings, recovering unreadable docking metadata independently of other settings.
@@ -55,36 +46,47 @@ fn read_ui(path: &std::path::Path, recover_docking: bool) -> Result<Option<sound
         return Err("Settings file exceeds the 4 MiB limit".into());
     }
     let mut saved: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| format!("Settings could not be restored: {error}"))?;
+    docking::reset_old_layouts(&mut saved);
     if recover_docking && let Some(fields) = saved.as_object_mut() {
         for (field, mix) in [("docking", false), ("mix_docking", true)] {
-            let unreadable =
-                fields.get(field).is_some_and(|value| match serde_json::from_value::<soundcraft_ui_egui::docking::Workspace>(value.clone()) {
-                    Ok(workspace) => if mix { workspace.validate_mix() } else { workspace.validate() }.is_err(),
-                    Err(_) => true,
-                });
+            let unreadable = fields.get(field).is_some_and(|value| match serde_json::from_value::<docking::Workspace>(value.clone()) {
+                Ok(workspace) => if mix { docking::validate_mix(&workspace) } else { docking::validate(&workspace) }.is_err(),
+                Err(_) => true,
+            });
             if unreadable {
                 fields.remove(field);
             }
         }
     }
     let state: soundcraft_ui_egui::UiState = serde_json::from_value(saved).map_err(|error| format!("Settings could not be restored: {error}"))?;
-    state.docking.validate()?;
-    state.mix_docking.validate_mix()?;
+    docking::validate(&state.docking)?;
+    docking::validate_mix(&state.mix_docking)?;
     Ok(Some(state))
 }
 
 const MAX_UI_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Write settings atomically. Preserve an unreadable or malformed existing file for recovery.
+/// Stable writes through a link at `path` into the file it names. A Nightly profile is private, so there a link at
+/// `path` is replaced by the settings file and never followed out of the profile folder.
 pub fn save_ui(path: &std::path::Path, ui: &soundcraft_ui_egui::UiState) -> Result<(), String> {
-    use std::io::Write as _;
+    save_ui_with(path, ui, !crate::launch_profile::current().is_nightly())
+}
+
+fn save_ui_with(path: &std::path::Path, ui: &soundcraft_ui_egui::UiState, follow_links: bool) -> Result<(), String> {
     // Loading can recover a future layout for this session, but saving must preserve its source.
     read_ui(path, false)?;
-    ui.docking.validate()?;
-    ui.mix_docking.validate_mix()?;
+    docking::validate(&ui.docking)?;
+    docking::validate_mix(&ui.mix_docking)?;
     let mut saved = ui.clone();
     saved.plugin_windows.clear();
     saved.status.clear();
+    // Shortcuts changed in the open Keyboard Shortcuts dialog are in force but not accepted: the file keeps what Cancel
+    // there goes back to, so a quit with the dialog open cannot make them permanent.
+    if let Some(before) = &ui.shortcut_edit {
+        saved.shortcuts = before.clone();
+    }
+    saved.docking_version = docking::LAYOUT_VERSION;
     let bytes = serde_json::to_vec_pretty(&saved).map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_UI_BYTES {
         return Err("Settings exceed the 4 MiB limit".into());
@@ -92,24 +94,115 @@ pub fn save_ui(path: &std::path::Path, ui: &soundcraft_ui_egui::UiState) -> Resu
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos();
-    let temporary = path.with_extension(format!("json.{}.{nonce}.tmp", std::process::id()));
-    let mut file =
-        std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|error| format!("Settings could not be saved: {error}"))?;
-    let written = (|| -> std::io::Result<()> {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&temporary, path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
+    // Nightly doesn't first ask whether `path` is a link: one put there after the answer would be followed.
+    let written = if follow_links { craft_atomic::atomic_write(path, &bytes) } else { crate::nightly_session::atomic_write_no_follow(path, &bytes) };
     written.map_err(|error| format!("Settings could not be saved: {error}"))
 }
 
 #[cfg(test)]
 mod config_tests {
     use super::*;
+
+    /// A quit with the Keyboard Shortcuts dialog open: what was changed there and not accepted is in force, but the file
+    /// keeps the shortcuts Cancel goes back to.
+    #[test]
+    fn shortcuts_changed_in_the_open_dialog_are_not_saved_until_accepted() {
+        use soundcraft_ui_egui::{Services, SoundApp};
+        let directory = std::env::temp_dir().join(format!("soundcraft-shortcut-prefs-{}", std::process::id()));
+        let path = directory.join("ui.json");
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+        app.ui.shortcuts.set("session.save", Some("Cmd+Alt+F9")).unwrap();
+        let accepted = app.ui.shortcuts.clone();
+        app.ui.shortcut_edit = Some(accepted.clone());
+        app.ui.shortcuts.set("window.shortcuts", Some("Cmd+Alt+K")).unwrap();
+        assert_ne!(app.ui.shortcuts, accepted);
+        save_ui(&path, &app.ui).unwrap();
+        assert_eq!(load_ui(&path).unwrap().unwrap().shortcuts, accepted, "the unaccepted change is not saved");
+        assert_ne!(app.ui.shortcuts, accepted, "and it stays in force while the dialog is open");
+        app.ui.shortcut_edit = None;
+        save_ui(&path, &app.ui).unwrap();
+        assert_eq!(load_ui(&path).unwrap().unwrap().shortcuts, app.ui.shortcuts, "accepted, it is saved");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A virus scanner or a backup can hold the file for a moment, and Windows refuses to replace a held file.
+    #[cfg(windows)]
+    #[test]
+    fn settings_another_program_holds_for_a_moment_are_still_saved() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let directory = std::env::temp_dir().join(format!("soundcraft-held-prefs-{}", std::process::id()));
+        let path = directory.join("ui.json");
+        save_ui(&path, &soundcraft_ui_egui::UiState::default()).unwrap();
+        // Stable's writer, then Nightly's.
+        for follow_links in [true, false] {
+            let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path).unwrap();
+            let release = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                drop(held);
+            });
+            let saved = save_ui_with(&path, &soundcraft_ui_egui::UiState::default(), follow_links);
+            release.join().unwrap();
+            assert_eq!(saved, Ok(()));
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Settings kept in another folder through a link, as with a synced folder: the link stays and its file is saved.
+    #[cfg(unix)]
+    #[test]
+    fn settings_behind_a_link_are_saved_in_the_linked_file() {
+        let directory = std::env::temp_dir().join(format!("soundcraft-linked-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let (kept, path) = (directory.join("kept.json"), directory.join("ui.json"));
+        save_ui(&kept, &soundcraft_ui_egui::UiState::default()).unwrap();
+        std::os::unix::fs::symlink("kept.json", &path).unwrap();
+        std::fs::write(&kept, "{}").unwrap();
+        save_ui(&path, &soundcraft_ui_egui::UiState::default()).unwrap();
+        assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_ne!(std::fs::read(&kept).unwrap(), b"{}");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A Nightly profile never writes through a link out of its folder: the link is replaced and the other file is untouched.
+    #[test]
+    fn a_nightly_save_replaces_a_settings_link_instead_of_following_it() {
+        #[cfg(unix)]
+        fn link(target: &Path, path: &Path) -> std::io::Result<()> {
+            std::os::unix::fs::symlink(target, path)
+        }
+        #[cfg(windows)]
+        fn link(target: &Path, path: &Path) -> std::io::Result<()> {
+            std::os::windows::fs::symlink_file(target, path)
+        }
+        let directory = std::env::temp_dir().join(format!("soundcraft-nightly-linked-prefs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let (profile, stable) = (directory.join("nightly"), directory.join("stable.json"));
+        std::fs::create_dir_all(&profile).unwrap();
+        save_ui_with(&stable, &soundcraft_ui_egui::UiState::default(), true).unwrap();
+        let before = std::fs::read(&stable).unwrap();
+        let path = profile.join("ui.json");
+        let ui = soundcraft_ui_egui::UiState { narrow_mix: true, ..Default::default() };
+        // A link to a valid settings file, then a dangling one.
+        for target in [stable.clone(), directory.join("missing.json")] {
+            if let Err(error) = link(&target, &path) {
+                // Without Developer Mode or the right to create links (ERROR_PRIVILEGE_NOT_HELD),
+                // Windows refuses the link, so there is no linked settings file to test.
+                assert_eq!(error.raw_os_error(), Some(1314), "could not create the link: {error}");
+                eprintln!("skipped: this account may not create links ({error})");
+                let _ = std::fs::remove_dir_all(&directory);
+                return;
+            }
+            save_ui_with(&path, &ui, false).unwrap();
+            assert!(!path.symlink_metadata().unwrap().file_type().is_symlink());
+            assert!(load_ui(&path).unwrap().unwrap().narrow_mix);
+            assert_eq!(std::fs::read(&stable).unwrap(), before);
+            assert!(!directory.join("missing.json").exists());
+            std::fs::remove_file(&path).unwrap();
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn native_file_reload_preserves_edit_mix_and_hidden_floating_panels() {
@@ -129,18 +222,24 @@ mod config_tests {
         app.ui = load_ui(&path).unwrap().unwrap();
         assert_eq!(app.ui.theme, soundcraft_ui_egui::theme::ThemeMode::Light);
         assert_eq!(serde_json::to_value(&app.ui.docking).unwrap(), edit);
-        assert_eq!(app.ui.mix_docking.layout.floating.iter().find(|g| g.panels.contains(&Panel::Tracks)).unwrap().rect, [140.0, 150.0, 280.0, 420.0]);
+        assert_eq!(
+            app.ui.mix_docking.layout().floating.iter().find(|g| g.contains(&Panel::Tracks)).unwrap().rect,
+            egui::Rect::from_min_size(egui::pos2(140.0, 150.0), egui::vec2(280.0, 420.0))
+        );
         app.ui.window = MainWindow::Edit;
         app.run("ui.dock", serde_json::json!({"operation":"open","panel":"tracks"})).unwrap();
-        assert_eq!(app.ui.docking.layout.floating.iter().find(|g| g.panels.contains(&Panel::Tracks)).unwrap().rect, [80.0, 90.0, 260.0, 400.0]);
+        assert_eq!(
+            app.ui.docking.layout().floating.iter().find(|g| g.contains(&Panel::Tracks)).unwrap().rect,
+            egui::Rect::from_min_size(egui::pos2(80.0, 90.0), egui::vec2(260.0, 400.0))
+        );
         let mut invalid_mix = app.ui.clone();
-        invalid_mix.mix_docking = soundcraft_ui_egui::docking::Workspace::default();
+        invalid_mix.mix_docking = soundcraft_ui_egui::docking::edit_default();
         let invalid_bytes = serde_json::to_vec(&invalid_mix).unwrap();
         std::fs::write(&path, &invalid_bytes).unwrap();
         let recovered = load_ui(&path).unwrap().unwrap();
         assert_eq!(recovered.theme, app.ui.theme);
         assert_eq!(serde_json::to_value(recovered.docking).unwrap(), serde_json::to_value(&app.ui.docking).unwrap());
-        recovered.mix_docking.validate_mix().unwrap();
+        soundcraft_ui_egui::docking::validate_mix(&recovered.mix_docking).unwrap();
         assert!(save_ui(&path, &app.ui).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), invalid_bytes);
         std::fs::write(&path, b"damaged settings").unwrap();
@@ -170,14 +269,43 @@ mod config_tests {
                 let recovered = load_ui(&path).unwrap().unwrap();
                 assert_eq!(recovered.theme, app.ui.theme);
                 assert!(recovered.narrow_mix);
-                recovered.docking.validate().unwrap();
-                recovered.mix_docking.validate_mix().unwrap();
+                soundcraft_ui_egui::docking::validate(&recovered.docking).unwrap();
+                soundcraft_ui_egui::docking::validate_mix(&recovered.mix_docking).unwrap();
                 let other = if field == "docking" { "mix_docking" } else { "docking" };
                 assert_eq!(serde_json::to_value(&recovered).unwrap()[other], saved[other]);
                 assert!(save_ui(&path, &recovered).is_err());
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
         }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn settings_from_before_dock_columns_load_with_the_default_layouts() {
+        let directory = std::env::temp_dir().join(format!("soundcraft-split-frame-prefs-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("ui.json");
+        let split_frames = serde_json::json!({"layout": {"root": {"Split": {
+            "axis": "Horizontal",
+            "size": {"FixedFirst": 200.0},
+            "first": {"Tabs": {"panels": ["tracks"], "active": 0}},
+            "second": {"Tabs": {"panels": ["canvas"], "active": 0}}
+        }}, "floating": []}});
+        let ui = soundcraft_ui_egui::UiState { theme: soundcraft_ui_egui::theme::ThemeMode::Light, narrow_mix: true, ..Default::default() };
+        let mut saved = serde_json::to_value(&ui).unwrap();
+        let fields = saved.as_object_mut().unwrap();
+        fields.remove("docking_version");
+        fields.insert("docking".into(), split_frames.clone());
+        fields.insert("mix_docking".into(), split_frames);
+        std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let loaded = load_ui(&path).unwrap().unwrap();
+        assert_eq!(loaded.docking, docking::edit_default());
+        assert_eq!(loaded.mix_docking, docking::mix_default());
+        assert_eq!(loaded.theme, soundcraft_ui_egui::theme::ThemeMode::Light);
+        assert!(loaded.narrow_mix);
+        save_ui(&path, &loaded).unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["docking_version"], serde_json::json!(docking::LAYOUT_VERSION));
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -195,16 +323,21 @@ mod config_tests {
     }
 
     fn resolve(platform: Platform, vars: &[(&str, &str)]) -> Option<PathBuf> {
-        config_dir_with(platform, |name| vars.iter().find_map(|(key, value)| (*key == name).then(|| OsString::from(value))))
+        config_dir_with(platform, |name| vars.iter().find_map(|(key, value)| (*key == name).then(|| OsString::from(value))), None, None)
     }
 
     #[test]
     fn config_override_wins_without_reading_user_profile() {
         for platform in [Platform::Mac, Platform::Windows, Platform::Other] {
-            let actual = config_dir_with(platform, |name| {
-                assert_eq!(name, "AUDIOSTRIKE_CONFIG_DIR");
-                Some(OsString::from("isolated/settings"))
-            });
+            let actual = config_dir_with(
+                platform,
+                |name| {
+                    assert_eq!(name, "AUDIOSTRIKE_CONFIG_DIR");
+                    Some(OsString::from("isolated/settings"))
+                },
+                None,
+                None,
+            );
             assert_eq!(actual, Some(PathBuf::from("isolated/settings")));
         }
     }
@@ -213,10 +346,15 @@ mod config_tests {
     fn config_empty_override_disables_profile_without_reading_defaults() {
         for platform in [Platform::Mac, Platform::Windows, Platform::Other] {
             assert_eq!(
-                config_dir_with(platform, |name| {
-                    assert_eq!(name, "AUDIOSTRIKE_CONFIG_DIR");
-                    Some(OsString::new())
-                }),
+                config_dir_with(
+                    platform,
+                    |name| {
+                        assert_eq!(name, "AUDIOSTRIKE_CONFIG_DIR");
+                        Some(OsString::new())
+                    },
+                    None,
+                    None
+                ),
                 None
             );
         }
@@ -234,11 +372,60 @@ mod config_tests {
         }
     }
 
+    #[test]
+    fn portable_txt_beside_the_exe_keeps_settings_next_to_it() {
+        let exe = std::env::temp_dir().join(format!("soundcraft-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&exe);
+        std::fs::create_dir_all(&exe).unwrap();
+        let vars = [("APPDATA", "/roaming")];
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/AudioStrike")), "no marker: the profile");
+        std::fs::write(exe.join("portable.txt"), b"").unwrap();
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(exe.join("AudioStrikeData")));
+        assert!(exe.join("AudioStrikeData").is_dir());
+        // The explicit override still wins.
+        assert_eq!(resolve_with_exe(&[("AUDIOSTRIKE_CONFIG_DIR", "/custom")], &exe), Some(PathBuf::from("/custom")));
+        // A data folder that can't be made (a file is in the way) falls back to the profile.
+        std::fs::remove_dir_all(exe.join("AudioStrikeData")).unwrap();
+        std::fs::write(exe.join("AudioStrikeData"), b"").unwrap();
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/AudioStrike")));
+        std::fs::remove_dir_all(exe).unwrap();
+    }
+
+    fn resolve_with_exe(vars: &[(&str, &str)], exe: &Path) -> Option<PathBuf> {
+        config_dir_with(Platform::Windows, |name| vars.iter().find_map(|(key, value)| (*key == name).then(|| OsString::from(value))), Some(exe), None)
+    }
+
+    #[test]
+    fn a_validated_nightly_profile_replaces_every_settings_root() {
+        let nightly = PathBuf::from("/launcher/profiles/soundcraft");
+        let vars = [("AUDIOSTRIKE_CONFIG_DIR", "/custom"), ("HOME", "/user"), ("APPDATA", "/roaming"), ("XDG_CONFIG_HOME", "/xdg")];
+        for platform in [Platform::Mac, Platform::Windows, Platform::Other] {
+            let dir = config_dir_with(
+                platform,
+                |name| vars.iter().find_map(|(key, value)| (*key == name).then(|| OsString::from(value))),
+                None,
+                Some(&nightly),
+            );
+            assert_eq!(dir, Some(nightly.clone()), "the profile wins over the variable and the platform default");
+        }
+        // Even an empty override variable cannot take the Nightly settings folder away.
+        let dir = config_dir_with(Platform::Other, |_| Some(OsString::new()), None, Some(&nightly));
+        assert_eq!(dir, Some(nightly.clone()));
+    }
+
+    #[test]
+    fn the_stable_channel_keeps_its_own_resolution() {
+        let vars = [("XDG_CONFIG_HOME", "/xdg")];
+        let dir =
+            config_dir_with(Platform::Other, |name| vars.iter().find_map(|(key, value)| (*key == name).then(|| OsString::from(value))), None, None);
+        assert_eq!(dir, Some(PathBuf::from("/xdg/audiostrike")));
+    }
+
     #[cfg(unix)]
     #[test]
     fn config_override_preserves_non_unicode_paths() {
         use std::os::unix::ffi::OsStringExt as _;
         let value = OsString::from_vec(b"isolated/\xff".to_vec());
-        assert_eq!(config_dir_with(Platform::Mac, |_| Some(value.clone())), Some(PathBuf::from(value)));
+        assert_eq!(config_dir_with(Platform::Mac, |_| Some(value.clone()), None, None), Some(PathBuf::from(value)));
     }
 }

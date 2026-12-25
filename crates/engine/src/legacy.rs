@@ -2,11 +2,57 @@
 //! The original document and media stay untouched. The new `.scraft` references the
 //! original media by absolute path, so moving or deleting the old directory breaks it.
 
-use crate::{EngineError, Result, io::publish_new_export};
+use crate::{EngineError, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use soundcraft_audio_io::FileFormat;
-use soundcraft_model::{ChannelFormat, Clip, ClipId, Fade, FadeShape, Session, Source, SourceId, Track, TrackId, TrackKind};
+use soundcraft_model::{ChannelFormat, Clip, ClipId, Fade, FadeShape, FileFormat, Session, Source, SourceId, Track, TrackId, TrackKind};
+
+/// Publish a newly rendered file without replacing an occupied leaf, including a
+/// dangling symlink or hard-link alias. A temporary file in the same directory is
+/// synced before an atomic hard link makes the completed export visible.
+fn publish_new_export(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().ok_or_else(|| EngineError::Io("export destination needs a file name".into()))?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = fs::canonicalize(parent).map_err(|err| EngineError::Io(format!("{}: {err}", parent.display())))?;
+    let destination = parent.join(name);
+    match fs::symlink_metadata(&destination) {
+        Ok(_) => return Err(EngineError::Io(format!("export destination already exists: {}", destination.display()))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(EngineError::Io(format!("{}: {err}", destination.display()))),
+    }
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|err| EngineError::Io(err.to_string()))?.as_nanos();
+    let (stage, mut file) = (0..64)
+        .find_map(|_| {
+            let seq = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
+            let stage = parent.join(format!(".audiostrike-export-{}-{nonce}-{seq}.tmp", std::process::id()));
+            match fs::OpenOptions::new().write(true).create_new(true).open(&stage) {
+                Ok(file) => Some(Ok((stage, file))),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(err) => Some(Err(EngineError::Io(format!("{}: {err}", stage.display())))),
+            }
+        })
+        .ok_or_else(|| EngineError::Io("could not reserve a unique export staging file".into()))??;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(err) = written {
+        let _ = fs::remove_file(&stage);
+        return Err(EngineError::Io(format!("{}: {err}", destination.display())));
+    }
+    let published = fs::hard_link(&stage, &destination);
+    let _ = fs::remove_file(&stage);
+    match published {
+        Ok(()) => {
+            let _ = File::open(&parent).and_then(|d| d.sync_all());
+            Ok(())
+        }
+        Err(err) => Err(EngineError::Io(format!("{}: atomic no-clobber export unavailable or destination occupied: {err}", destination.display()))),
+    }
+}
 use soundcraft_time::{SampleRate, TempoMap};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -149,15 +195,24 @@ fn verify_media(path: &Path, media: &LegacyMedia) -> Result<()> {
     let mut file = File::open(path).map_err(|e| io(path, e))?;
     let mut header = [0u8; 44];
     file.read_exact(&mut header).map_err(|e| io(path, e))?;
-    let data_len = media.frames.checked_mul(u64::from(media.channels)).and_then(|v| v.checked_mul(4))
+    let data_len = media
+        .frames
+        .checked_mul(u64::from(media.channels))
+        .and_then(|v| v.checked_mul(4))
         .ok_or_else(|| invalid(format!("media {} byte count overflows", media.id)))?;
-    if data_len > u64::from(u32::MAX) || data_len + 44 != metadata.len()
-        || &header[0..4] != b"RIFF" || &header[8..16] != b"WAVEfmt "
-        || &header[36..40] != b"data" || u64::from(le32(&header, 4)) + 8 != metadata.len()
-        || le32(&header, 16) != 16 || le16(&header, 20) != 3
-        || le16(&header, 22) != media.channels || le32(&header, 24) != 48_000
+    if data_len > u64::from(u32::MAX)
+        || data_len + 44 != metadata.len()
+        || &header[0..4] != b"RIFF"
+        || &header[8..16] != b"WAVEfmt "
+        || &header[36..40] != b"data"
+        || u64::from(le32(&header, 4)) + 8 != metadata.len()
+        || le32(&header, 16) != 16
+        || le16(&header, 20) != 3
+        || le16(&header, 22) != media.channels
+        || le32(&header, 24) != 48_000
         || le32(&header, 28) != 48_000 * u32::from(media.channels) * 4
-        || le16(&header, 32) != media.channels * 4 || le16(&header, 34) != 32
+        || le16(&header, 32) != media.channels * 4
+        || le16(&header, 34) != 32
         || u64::from(le32(&header, 40)) != data_len
     {
         return Err(invalid(format!("media {} has a noncanonical float WAV header or changed dimensions", media.id)));
@@ -213,8 +268,13 @@ fn build_session<'a>(doc: &'a LegacyDocument, root: &Path) -> Result<(Session, V
     let mut session = Session::new(name, SampleRate::HZ_48000);
     session.tempo = TempoMap::new(f64::from(legacy.tempo_bpm), 4, 4).map_err(|e| invalid(e.to_string()))?;
     for media in &legacy.media {
-        if media.id == 0 || !seen.insert(media.id) || !(1..=2).contains(&media.channels) || media.frames == 0
-            || media.sha256.len() != 64 || !media.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        if media.id == 0
+            || !seen.insert(media.id)
+            || !(1..=2).contains(&media.channels)
+            || media.frames == 0
+            || media.sha256.len() != 64
+            || !media.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
             return Err(invalid(format!("media {} has invalid id, channels, frames, or SHA-256", media.id)));
         }
         checked_sample(media.frames, "media frames")?;
@@ -227,25 +287,42 @@ fn build_session<'a>(doc: &'a LegacyDocument, root: &Path) -> Result<(Session, V
         }
         verify_media(&path, media)?;
         let abs = fs::canonicalize(&path).map_err(|e| io(&path, e))?;
-        if !abs.starts_with(&media_dir) { return Err(invalid("media resolves outside the source project")); }
+        if !abs.starts_with(&media_dir) {
+            return Err(invalid("media resolves outside the source project"));
+        }
         let stored = abs.to_str().ok_or_else(|| invalid("media path must be UTF-8"))?.to_owned();
         session.sources.push(Source {
-            id: SourceId(media.id), name: format!("Media {}", media.id), path: stored,
-            channels: media.channels, frames: media.frames, sample_rate: 48_000,
-            format: FileFormat::Wav, time_reference: 0, unsaved: false,
+            id: SourceId(media.id),
+            name: format!("Media {}", media.id),
+            path: stored,
+            channels: media.channels,
+            frames: media.frames,
+            sample_rate: 48_000,
+            format: FileFormat::Wav,
+            media_identity: None,
+            original_media_identity: None,
+            reference: Default::default(),
+            time_reference: 0,
+            unsaved: false,
         });
         paths.push((abs, media));
         sources.insert(media.id, media);
     }
     let mut clip_count = 0usize;
     for legacy_track in &legacy.tracks {
-        if legacy_track.id == 0 || !seen.insert(legacy_track.id) || legacy_track.name.is_empty()
-            || !legacy_track.pan.is_finite() || !(-1.0..=1.0).contains(&legacy_track.pan) {
+        if legacy_track.id == 0
+            || !seen.insert(legacy_track.id)
+            || legacy_track.name.is_empty()
+            || !legacy_track.pan.is_finite()
+            || !(-1.0..=1.0).contains(&legacy_track.pan)
+        {
             return Err(invalid(format!("track {} has invalid id, name, or pan", legacy_track.id)));
         }
         max_id = max_id.max(legacy_track.id);
         clip_count = clip_count.checked_add(legacy_track.clips.len()).ok_or_else(|| invalid("clip count overflow"))?;
-        if clip_count > 100_000 { return Err(invalid("project exceeds 100,000 clips")); }
+        if clip_count > 100_000 {
+            return Err(invalid("project exceeds 100,000 clips"));
+        }
         let mut channels = None;
         for clip in &legacy_track.clips {
             let media = sources.get(&clip.media_id).ok_or_else(|| invalid(format!("clip {} refers to absent media {}", clip.id, clip.media_id)))?;
@@ -261,24 +338,33 @@ fn build_session<'a>(doc: &'a LegacyDocument, root: &Path) -> Result<(Session, V
         track.mixer.volume_db = gain_db(legacy_track.gain, &format!("track {} gain", legacy_track.id))?;
         track.mixer.mute = legacy_track.mute;
         track.mixer.solo = legacy_track.solo;
-        if format == ChannelFormat::Mono { track.mixer.pan = vec![legacy_track.pan]; }
+        if format == ChannelFormat::Mono {
+            track.mixer.pan = vec![legacy_track.pan];
+        }
         let mut intervals = Vec::new();
         for clip in &legacy_track.clips {
             let media = sources.get(&clip.media_id).ok_or_else(|| invalid("missing clip media"))?;
-            if clip.id == 0 || !seen.insert(clip.id) || clip.len == 0 || clip.fade_in > clip.len || clip.fade_out > clip.len
-                || clip.fade_out != 0 {
+            if clip.id == 0 || !seen.insert(clip.id) || clip.len == 0 || clip.fade_in > clip.len || clip.fade_out > clip.len || clip.fade_out != 0 {
                 return Err(invalid(format!("clip {} has invalid id/length/fade or unsupported fade-out", clip.id)));
             }
             let source_end = clip.source_in.checked_add(clip.len).ok_or_else(|| invalid("clip source position overflow"))?;
             let timeline_end = clip.start.checked_add(clip.len).ok_or_else(|| invalid("clip timeline position overflow"))?;
-            if source_end > media.frames { return Err(invalid(format!("clip {} exceeds source {}", clip.id, clip.media_id))); }
+            if source_end > media.frames {
+                return Err(invalid(format!("clip {} exceeds source {}", clip.id, clip.media_id)));
+            }
             intervals.push((clip.start, timeline_end));
             max_id = max_id.max(clip.id);
-            let mut new_clip = Clip::audio(ClipId(clip.id), format!("Media {}", clip.media_id), SourceId(clip.media_id),
-                checked_sample(clip.source_in, "source-in")?, checked_sample(clip.start, "clip start")?, checked_sample(clip.len, "clip length")?);
+            let mut new_clip = Clip::audio(
+                ClipId(clip.id),
+                format!("Media {}", clip.media_id),
+                SourceId(clip.media_id),
+                checked_sample(clip.source_in, "source-in")?,
+                checked_sample(clip.start, "clip start")?,
+                checked_sample(clip.len, "clip length")?,
+            );
             checked_sample(timeline_end, "clip end")?;
             new_clip.gain_db = gain_db(clip.gain, &format!("clip {} gain", clip.id))?;
-            new_clip.fade_in = Fade { len: checked_sample(clip.fade_in, "fade-in")?, shape: FadeShape::Linear };
+            new_clip.fade_in = Fade { len: checked_sample(clip.fade_in, "fade-in")?, shape: FadeShape::Linear, curvature: 0.0 };
             track.playlist_mut().ok_or_else(|| invalid("new track has no playlist"))?.clips.push(new_clip);
         }
         intervals.sort_unstable();
@@ -293,7 +379,12 @@ fn build_session<'a>(doc: &'a LegacyDocument, root: &Path) -> Result<(Session, V
     session.next_id = legacy.next_id;
     session.comments = format!(
         "Migrated from legacy AudioStrike directory {}. Original media are referenced in place; keep that directory and media files unchanged. Legacy undo/redo history was {}.",
-        root.display(), if doc.undo.is_empty() && doc.redo.is_empty() { "empty" } else { "omitted by explicit current-state-only choice; history remains in the original project" }
+        root.display(),
+        if doc.undo.is_empty() && doc.redo.is_empty() {
+            "empty"
+        } else {
+            "omitted by explicit current-state-only choice; history remains in the original project"
+        }
     );
     Ok((session, paths, clip_count))
 }
@@ -301,35 +392,51 @@ fn build_session<'a>(doc: &'a LegacyDocument, root: &Path) -> Result<(Session, V
 /// Create a new `.scraft` file outside the original project tree, without replacing
 /// any destination. This is structural migration, not a sample-identical mix claim.
 pub fn convert_legacy(source: &Path, output: &Path, current_state_only: bool) -> Result<ConversionReport> {
-    if source.extension().and_then(|x| x.to_str()) != Some("audiostrike")
-        || output.extension().and_then(|x| x.to_str()) != Some("scraft") {
+    if source.extension().and_then(|x| x.to_str()) != Some("audiostrike") || output.extension().and_then(|x| x.to_str()) != Some("scraft") {
         return Err(invalid("expected SOURCE.audiostrike and OUTPUT.scraft"));
     }
     let root = fs::canonicalize(source).map_err(|e| io(source, e))?;
-    if !root.is_dir() { return Err(invalid("source must be a project directory")); }
+    if !root.is_dir() {
+        return Err(invalid("source must be a project directory"));
+    }
     let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let parent = fs::canonicalize(parent).map_err(|e| io(parent, e))?;
-    if parent.starts_with(&root) { return Err(invalid("output must be outside the original project tree")); }
+    if parent.starts_with(&root) {
+        return Err(invalid("output must be outside the original project tree"));
+    }
     let (doc, original_manifest) = read_document(&root)?;
     if (!doc.undo.is_empty() || !doc.redo.is_empty()) && !current_state_only {
-        return Err(invalid(format!("project has {} undo and {} redo snapshots; pass --current-state-only to omit that history while preserving the original project", doc.undo.len(), doc.redo.len())));
+        return Err(invalid(format!(
+            "project has {} undo and {} redo snapshots; pass --current-state-only to omit that history while preserving the original project",
+            doc.undo.len(),
+            doc.redo.len()
+        )));
     }
     let (session, paths, clips) = build_session(&doc, &root)?;
     let text = session.to_json().map_err(|e| invalid(format!("new session serialization: {e}")))?;
     // Detect source changes between first validation and publication. Later edits to
     // the legacy tree cannot be prevented; the converted session explicitly depends on it.
-    for (path, media) in paths { verify_media(&path, media)?; }
+    for (path, media) in paths {
+        verify_media(&path, media)?;
+    }
     let manifest_path = root.join("project.json");
-    let final_manifest = File::open(&manifest_path).map_err(|e| io(&manifest_path, e))?
-        .take(MAX_DOCUMENT_BYTES + 1).bytes().collect::<std::io::Result<Vec<_>>>()
+    let final_manifest = File::open(&manifest_path)
+        .map_err(|e| io(&manifest_path, e))?
+        .take(MAX_DOCUMENT_BYTES + 1)
+        .bytes()
+        .collect::<std::io::Result<Vec<_>>>()
         .map_err(|e| io(&manifest_path, e))?;
     if final_manifest != original_manifest {
         return Err(invalid("project.json changed while converting; retry after closing the legacy editor"));
     }
-    publish_new_export(output, text.as_bytes(), None)?;
+    publish_new_export(output, text.as_bytes())?;
     Ok(ConversionReport {
-        sources: session.sources.len(), tracks: session.tracks.len(), clips,
-        omitted_undo: doc.undo.len(), omitted_redo: doc.redo.len(), source_root: root,
+        sources: session.sources.len(),
+        tracks: session.tracks.len(),
+        clips,
+        omitted_undo: doc.undo.len(),
+        omitted_redo: doc.redo.len(),
+        source_root: root,
     })
 }
 
@@ -351,10 +458,8 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            let parent = std::env::temp_dir().join(format!(
-                "audiostrike-legacy-test-{}-{}",
-                std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
+            let parent =
+                std::env::temp_dir().join(format!("audiostrike-legacy-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
             let project = parent.join("example.audiostrike");
             let media_dir = project.join("media");
             fs::create_dir_all(&media_dir).expect("private fixture directory");

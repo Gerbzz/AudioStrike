@@ -1,8 +1,8 @@
 //! A plugin that sets up state while in use (HALion Sonic does) needs its module exit before the
 //! process exit tears that state down: `shutdown()` runs the exits up front, while an exit
-//! handler can come too late (`harness = false`, see `module_exit.rs`). Each case runs in a child
-//! process with the fixture's late state on (`VST3_FIXTURE_LATE_STATE`). The order of C runtime
-//! exit callbacks from a Windows DLL and EXE differs from the Unix fixture assumption.
+//! handler comes too late (`harness = false`, see `module_exit.rs`). Each case runs in a child
+//! process with the fixture's late state on (`VST3_FIXTURE_LATE_STATE`); the fixture ends the
+//! process with status 3 when its module exit comes after the teardown.
 
 mod common;
 
@@ -29,6 +29,11 @@ fn run(case: &str) -> Output {
 }
 
 fn main() {
+    // nextest lists custom-harness tests with `--list`; each binary here is one test.
+    if std::env::args().any(|a| a == "--list") {
+        println!("module_exit_shutdown: test");
+        return;
+    }
     match std::env::args().nth(1).as_deref() {
         Some("shutdown") => return child(false),
         Some("exit-handler") => return child(true),
@@ -39,7 +44,9 @@ fn main() {
     let too_late = run("exit-handler");
     let err = String::from_utf8_lossy(&too_late.stderr);
     if cfg!(windows) {
-        assert!(too_late.status.success(), "Windows exit handler failed: {:?}\n{err}", too_late.status);
+        // Windows runs the executable's exit handlers before a DLL's own, so the fixture's late
+        // state is still there when the host's exit handler runs its module exit.
+        assert!(too_late.status.success(), "the exit handler alone: {:?}\n{err}", too_late.status);
     } else {
         assert_eq!(too_late.status.code(), Some(3), "the exit handler alone comes too late: {err}");
         assert!(err.contains("module exit after the process exit tore down state"), "{err}");

@@ -1,7 +1,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 //! SoundCraft DSP.
 //!
-//! Realtime plugins (EQ, dynamics, reverb, delay, modulation, harmonic, pitch, utilities and two
+//! Realtime plugins (EQ, dynamics, reverb, delay, modulation, harmonic, pitch, utilities and three
 //! instruments), metering (peak, RMS, ITU-R BS.1770 loudness), spectrum analysis and offline
 //! AudioSuite-style whole-buffer processing.
 //!
@@ -20,13 +20,19 @@ mod osc;
 pub mod pan;
 mod params;
 pub mod pitch_detect;
+pub mod plugin_activity;
 pub mod plugins;
 pub mod spectrum;
 mod util;
+pub mod view;
 
 pub use offline::FadeShape;
 pub use osc::Waveform;
+pub use plugins::cleanq::{cleanq_band_response, cleanq_response};
 pub use plugins::eq::{eq1_response, eq7_response};
+pub use view::{ChoiceIs, EqBand, EqView, PluginView};
+
+use std::sync::Arc;
 
 /// Plugin category, used to group the insert menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -64,6 +70,9 @@ pub enum Unit {
 pub enum Taper {
     Linear,
     Log,
+    /// A hosted plugin's own curve: its values at evenly spaced travel, from `min` to `max`, always
+    /// rising. At least two.
+    Curve(#[serde(skip)] &'static [f32]),
 }
 
 /// Static description of one plugin parameter.
@@ -78,6 +87,8 @@ pub struct ParamInfo {
     pub taper: Taper,
     /// Labels for `Unit::Choice` parameters (value is the index).
     pub choices: &'static [&'static str],
+    /// Selectable as an automation lane (hosted plugins can opt a writable param out).
+    pub automatable: bool,
 }
 
 impl ParamInfo {
@@ -101,6 +112,14 @@ impl ParamInfo {
         }
         match self.taper {
             Taper::Log if self.min > 0.0 => ((v / self.min).ln() / (self.max / self.min).ln()).clamp(0.0, 1.0),
+            Taper::Curve(points) if points.len() >= 2 => {
+                // The first point at or above the value; the travel lies in the step that ends there.
+                let hi = points.partition_point(|p| *p < v).min(points.len() - 1);
+                let lo = hi.saturating_sub(1);
+                let (Some(&a), Some(&b)) = (points.get(lo), points.get(hi)) else { return 0.0 };
+                let into = if b > a { ((v - a) / (b - a)).clamp(0.0, 1.0) } else { 0.0 };
+                (lo as f32 + into) / (points.len() - 1) as f32
+            }
             _ => ((v - self.min) / span).clamp(0.0, 1.0),
         }
     }
@@ -110,6 +129,12 @@ impl ParamInfo {
         let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         let v = match self.taper {
             Taper::Log if self.min > 0.0 => self.min * (self.max / self.min).powf(t),
+            Taper::Curve(points) if points.len() >= 2 => {
+                let at = t * (points.len() - 1) as f32;
+                let lo = (at as usize).min(points.len() - 2);
+                let (Some(&a), Some(&b)) = (points.get(lo), points.get(lo + 1)) else { return self.default };
+                a + (b - a) * (at - lo as f32)
+            }
             _ => self.min + (self.max - self.min) * t,
         };
         self.clamp(v)
@@ -144,6 +169,53 @@ impl ParamInfo {
             Unit::None => format!("{v:.2}"),
         }
     }
+
+    /// Reads a typed value the way [`format`](Self::format) writes it: a number with this parameter's
+    /// unit or none ("-6 dB", "-6", "2.5 kHz", "2.5k", "120 ms", "50%", "4:1"), seconds and
+    /// milliseconds for each other, "-inf" for the bottom of a decibel range, and a choice's label or
+    /// On/Off. The value is not held to the range; [`clamp`](Self::clamp) does that. Text that is no
+    /// number, names a unit that doesn't fit, or is a number too large for an `f32` ("1e40 Hz") is
+    /// `None`.
+    pub fn parse(&self, text: &str) -> Option<f32> {
+        self.parse_with_decimal(text, '.')
+    }
+
+    /// Like [`parse`](Self::parse), with `decimal` read as the decimal mark as well as '.', so a field
+    /// that writes "-6,5 dB" in a decimal-comma region reads that text back.
+    pub fn parse_with_decimal(&self, text: &str, decimal: char) -> Option<f32> {
+        let text = text.trim().to_lowercase();
+        match self.unit {
+            Unit::Choice => {
+                return self.choices.iter().position(|c| c.to_lowercase() == text).map(|i| i as f32);
+            }
+            Unit::Toggle => match text.as_str() {
+                "on" => return Some(1.0),
+                "off" => return Some(0.0),
+                _ => {}
+            },
+            Unit::Db if text.strip_suffix("db").unwrap_or(&text).trim_end() == "-inf" => return Some(self.min),
+            _ => {}
+        }
+        let text = if decimal == '.' { text } else { text.replace(decimal, ".") };
+        let end = text.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e'))).unwrap_or(text.len());
+        let (number, unit) = text.split_at(end);
+        if number.is_empty() || !number.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+')) {
+            return None;
+        }
+        let n: f64 = number.parse().ok()?;
+        let scale = match (self.unit, unit.trim()) {
+            (_, "") => 1.0,
+            (Unit::Db, "db") | (Unit::Hz, "hz") | (Unit::Ms, "ms") | (Unit::Percent, "%") | (Unit::Ratio, ":1") => 1.0,
+            (Unit::Hz, "k" | "khz") => 1000.0,
+            (Unit::Ms, "s") => 1000.0,
+            (Unit::Seconds, "s") => 1.0,
+            (Unit::Seconds, "ms") => 0.001,
+            (Unit::Semitones, "st") | (Unit::Cents, "ct") => 1.0,
+            _ => return None,
+        };
+        let v = (n * scale) as f32;
+        v.is_finite().then_some(v)
+    }
 }
 
 /// Static description of a plugin.
@@ -167,6 +239,35 @@ impl PluginInfo {
     }
 }
 
+/// The host's transport at the start of a block, for tempo-synced plugins.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Transport {
+    pub playing: bool,
+    pub recording: bool,
+    /// Quarter notes per minute.
+    pub tempo: f64,
+    pub numerator: u32,
+    pub denominator: u32,
+    /// Timeline position.
+    pub samples: i64,
+    pub seconds: f64,
+    pub quarters: f64,
+    /// Start of the current bar, in quarter notes, and its number (0 for the first bar).
+    pub bar_start: f64,
+    pub bar: i64,
+}
+
+/// Whether a parameter target was admitted by the plugin setter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParamAdmission {
+    /// Accepted now or queued for later processing.
+    Accepted,
+    /// This target is valid, but the host's queue is temporarily full.
+    Retry,
+    /// This ID/target cannot be admitted. Retry only after a new target or instance.
+    Rejected,
+}
+
 /// A realtime audio processor or instrument.
 ///
 /// Contract: `process` never allocates or panics. It processes `min(frames, io[c].len())` frames
@@ -175,14 +276,61 @@ impl PluginInfo {
 pub trait Plugin: Send {
     fn info(&self) -> &'static PluginInfo;
     fn prepare(&mut self, sample_rate: f32, max_block: usize, channels: usize);
+    /// The plugin renders offline (a bounce: faster or slower than realtime, no deadline) rather
+    /// than in realtime. Hosted plugins pass it on (VST3 `processMode`, CLAP `clap.render`, Audio
+    /// Unit `OfflineRender`): some use better algorithms then, or wait for what they load instead
+    /// of playing on without it.
+    /// Called before `prepare`; plugins are realtime until told otherwise.
+    fn set_offline(&mut self, _offline: bool) {}
     fn reset(&mut self);
-    /// Sets a parameter (clamped into range; NaN becomes the default). `false` if `id` is unknown.
+    /// Called instead of `reset` before the first block after some that went past the plugin (a
+    /// bypass): what it holds of the sound is old. A compressor or gate keeps the gain it holds, so
+    /// it does not come back wide open.
+    fn resume(&mut self) {
+        self.reset();
+    }
+    /// Sets a parameter (clamped into range; NaN becomes the default).
+    /// Returns `false` if the ID is unknown or the setter refuses the target.
+    /// Acceptance does not mean later processing has consumed the target.
     fn set_param(&mut self, id: &str, value: f32) -> bool;
+    /// Setters with bounded queues override this to tell backpressure from rejection.
+    /// Synchronous setters (including Audio Units) have no host queue to drain.
+    fn admit_param(&mut self, id: &str, value: f32) -> ParamAdmission {
+        if self.set_param(id, value) { ParamAdmission::Accepted } else { ParamAdmission::Rejected }
+    }
     fn param(&self, id: &str) -> Option<f32>;
+    /// The plugin's own text for a parameter value (SoundCraft units); `None` means format it
+    /// with [`ParamInfo::format`]. Call it on the main thread, as the plugin formats expect:
+    /// the CLAP host answers `None` on any other thread.
+    fn value_text(&mut self, _id: &str, _value: f32) -> Option<String> {
+        None
+    }
+    /// Parses the plugin's own text into a parameter value in SoundCraft units. Threading as
+    /// for [`Plugin::value_text`]. `text` is hostile input: the hosts refuse an embedded NUL and
+    /// more than 256 Unicode scalars before it crosses FFI (VST3 also refuses text that does not
+    /// fit its 128-unit UTF-16 string).
+    fn value_from_text(&mut self, _id: &str, _text: &str) -> Option<f32> {
+        None
+    }
     /// In-place processing of `channels` planar buffers each `frames` long.
     fn process(&mut self, io: &mut [Vec<f32>], frames: usize);
     /// Processing latency in samples (for delay compensation).
     fn latency(&self) -> usize {
+        0
+    }
+    /// Main-thread time between blocks, for hosted plugins: runs the callbacks the plugin asked
+    /// for, restarts it when it asked to, reads its latency again (some plugins only know it
+    /// once they have processed), and delivers queued plugin-internal messages (VST3
+    /// component↔controller traffic — #1358). Offline renders call it once before the first
+    /// block and again after every block, the last one included; the realtime audio thread never does.
+    ///
+    /// For implementors: it runs between two `process` calls, on the thread that owns the instance,
+    /// so it may allocate, block and re-activate the plugin, and it may change what `latency()`
+    /// reports; callers read `latency()` again afterwards.
+    fn idle(&mut self) {}
+    /// How many times [`Plugin::idle`] has restarted the plugin (CLAP) and left it running; a
+    /// restart that failed does not count. It starts anew each time.
+    fn restarts(&self) -> usize {
         0
     }
     /// How long the output keeps ringing after the input stops, in samples.
@@ -193,15 +341,35 @@ pub trait Plugin: Send {
     fn gain_reduction_db(&self) -> f32 {
         0.0
     }
+    /// The transport for the next block, given before `process`.
+    fn set_transport(&mut self, _transport: &Transport) {}
     /// Instruments: note events at sample offsets within the next block.
     fn note_on(&mut self, _offset: usize, _note: u8, _velocity: u8) {}
     fn note_off(&mut self, _offset: usize, _note: u8) {}
+    /// Instruments: any other MIDI 1.0 channel message (control change, pitch bend, pressure,
+    /// program change) at a sample offset within the next block.
+    fn midi(&mut self, _offset: usize, _msg: [u8; 3]) {}
     fn all_notes_off(&mut self) {}
-    /// The plugin's complete internal state as an opaque blob (third-party plugins), for saving
-    /// in the session. `None` when the plugin has no state beyond its parameters (built-ins) or
-    /// the plugin refused. May allocate: never call it in steady-state audio processing.
+    /// Sample-playing instruments (the Sampler): the recorded audio to play, `None` to clear it.
+    /// `false` when the plugin does not play samples. Does not allocate; sounding voices stop.
+    /// The previous sample is dropped here, so hosts keep their own reference to it (the
+    /// session's source pool does) to keep deallocation off the audio thread.
+    fn set_sample(&mut self, _sample: Option<Arc<dyn SampleSource>>) -> bool {
+        false
+    }
+    /// Effects that play an impulse response (the IR Reverb): the recorded response to
+    /// play, `None` to play none. `false` when the plugin plays no impulse response. Allocates and
+    /// transforms the response, so it is for the thread that makes and prepares plugins, never for
+    /// steady-state audio processing. The response is copied: the caller's stays its own.
+    fn load_impulse(&mut self, _impulse: Option<&dyn SampleSource>) -> bool {
+        false
+    }
+    /// The plugin's complete internal state as an opaque blob (third-party plugins), as its
+    /// [`Plugin::state_reader`] reads it. `None` when the plugin has no state beyond its
+    /// parameters (built-ins) or the plugin refused. May allocate: never call it in steady-state
+    /// audio processing.
     fn save_state(&mut self) -> Option<Vec<u8>> {
-        None
+        self.state_reader()?.save_state()
     }
     /// Restores a blob from [`Plugin::save_state`]. `false` if unsupported or the plugin rejected
     /// it (the plugin keeps working with its previous state). The data is hostile input.
@@ -215,9 +383,14 @@ pub trait Plugin: Send {
     /// Closes the editor opened with [`Plugin::open_editor`] (no-op when none is open).
     fn close_editor(&mut self) {}
     /// A handle to this instance's editor that can be used on the UI thread while the instance
-    /// itself is processing on the audio thread (`None` when the plugin has no editor). The
+    /// itself is processing on the audio thread (`None` when there is nothing to drive from there;
+    /// a handle whose [`PluginEditor::has_window`] is false is for a plugin without an editor). The
     /// handle stays valid after the instance is dropped (its calls then do nothing).
     fn editor(&mut self) -> Option<Box<dyn PluginEditor>> {
+        None
+    }
+    /// Reads this instance's state from the UI thread (`None` when it has no state of its own).
+    fn state_reader(&mut self) -> Option<Box<dyn PluginStateReader>> {
         None
     }
 }
@@ -231,13 +404,114 @@ pub trait PluginEditor: Send {
     /// Closes the editor window.
     fn close(&mut self);
     fn is_open(&self) -> bool;
-    /// Call every UI frame while open: services the plugin's GUI requests, notices a window the
-    /// user closed, and returns parameter edits made in the editor as `(param id, value)` in
-    /// SoundCraft units (ids and ranges of [`PluginInfo::params`]).
+    /// Hides the open editor window for a while (`true`), or shows it again (`false`) without
+    /// giving it the keyboard. It stays open meanwhile, and saying the same twice does nothing. For
+    /// windows the system keeps above SoundCraft's, which would cover a question asked there; an
+    /// editor whose window can go behind SoundCraft's ignores it. Main thread only.
+    fn set_aside(&mut self, _aside: bool) {}
+    /// Call every UI frame while the handle exists, not only while [`PluginEditor::is_open`]:
+    /// gives a playing plugin its main-thread time (the callbacks and restarts it asked for, after
+    /// which [`Plugin::latency`] may differ), services the plugin's GUI requests, notices a window the user closed, finishes a close
+    /// that had to wait for a plugin call to return (the editor reads as closed meanwhile), and
+    /// returns parameter edits made in the editor as `(param id, value)` in SoundCraft units (ids
+    /// and ranges of [`PluginInfo::params`]).
     fn idle(&mut self) -> Vec<(String, f32)>;
+    /// True once after the plugin said its state changed in a way its parameters don't show
+    /// (CLAP `state.mark_dirty`), so the session stores the new state.
+    fn state_changed(&mut self) -> bool {
+        false
+    }
     /// Tells the editor that a parameter changed elsewhere (generic editor, automation), so the
     /// GUI shows it. Values are in SoundCraft units.
     fn set_param(&mut self, _id: &str, _value: f32) {}
+    /// Whether [`Self::set_param`] reaches what the editor shows. An editor that only shows the
+    /// processing instance's values (CLAP) can't be told a value from here.
+    fn shows_host_values(&self) -> bool {
+        false
+    }
+    /// Whether edits reach [`Self::idle`] only with the next processed block (CLAP), which can be long
+    /// after they were made, and after the editor closed, while nothing plays.
+    fn edits_come_with_a_block(&self) -> bool {
+        false
+    }
+    /// Where [`Self::edits_come_with_a_block`]: how many blocks have run since the plugin was loaded,
+    /// playing or for a monitored input. A bypassed plugin gets none.
+    fn blocks_run(&self) -> u64 {
+        1
+    }
+    /// Where [`Self::edits_come_with_a_block`]: every parameter's current value on the live instance,
+    /// as `(param id, value)` in SoundCraft units. Main thread only; empty when it can't be read.
+    fn values(&self) -> Vec<(String, f32)> {
+        Vec::new()
+    }
+    /// The plugin's own text for a parameter value (SoundCraft units) when SoundCraft's
+    /// [`ParamInfo::format`] would be wrong for it. Main thread only; `None` means "format it
+    /// yourself".
+    fn value_text(&mut self, _id: &str, _value: f32) -> Option<String> {
+        None
+    }
+    /// Parses the plugin's own text for a parameter into a value in SoundCraft units. Main thread
+    /// only; `None` means the text is not a value of that parameter (or the instance is gone).
+    fn value_from_text(&mut self, _id: &str, _text: &str) -> Option<f32> {
+        None
+    }
+    /// The parameter's current value on the live instance, in SoundCraft units. Main thread only;
+    /// `None` when the instance is gone or the id is unknown.
+    fn param(&self, _id: &str) -> Option<f32> {
+        None
+    }
+    /// Whether this handle can open a window. Handles without one (an Audio Unit without a Cocoa
+    /// view, a CLAP plugin without a GUI) return false so the UI does not offer an editor button.
+    fn has_window(&self) -> bool {
+        true
+    }
+}
+
+/// Reads a plugin's state on the main (UI) thread while the instance processes on the audio
+/// thread, as plugin formats allow. Obtained from [`Plugin::state_reader`]; closures are readers.
+pub trait PluginStateReader: Send {
+    /// What [`Plugin::save_state`] would return; `None` once the instance is gone.
+    fn save_state(&mut self) -> Option<Vec<u8>>;
+}
+
+impl<F: FnMut() -> Option<Vec<u8>> + Send> PluginStateReader for F {
+    fn save_state(&mut self) -> Option<Vec<u8>> {
+        self()
+    }
+}
+
+/// Recorded audio a sample-playing instrument reads: planar `f32` at its own sample rate (the
+/// instrument converts rates as it plays). Implementations must be cheap to read from the audio
+/// thread: no locks, no I/O.
+pub trait SampleSource: Send + Sync {
+    /// Sample rate of the audio in Hz.
+    fn sample_rate(&self) -> f32;
+    fn num_channels(&self) -> usize;
+    /// One channel's frames (`None` past the last channel).
+    fn channel(&self, ch: usize) -> Option<&[f32]>;
+    /// Frames per channel (the shortest channel, so every index below it is readable).
+    fn frames(&self) -> usize {
+        (0..self.num_channels()).filter_map(|c| self.channel(c)).map(<[f32]>::len).min().unwrap_or(0)
+    }
+}
+
+/// A sample held in memory (tests, generated audio).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SampleBuffer {
+    pub sample_rate: f32,
+    pub channels: Vec<Vec<f32>>,
+}
+
+impl SampleSource for SampleBuffer {
+    fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+    fn num_channels(&self) -> usize {
+        self.channels.len()
+    }
+    fn channel(&self, ch: usize) -> Option<&[f32]> {
+        self.channels.get(ch).map(Vec::as_slice)
+    }
 }
 
 /// The plugin registry.
@@ -256,6 +530,11 @@ pub fn create(id: &str) -> Option<Box<dyn Plugin>> {
 /// Looks up a plugin description by id.
 pub fn plugin_info(id: &str) -> Option<&'static PluginInfo> {
     plugins::REGISTRY.iter().copied().find(|i| i.id == id)
+}
+
+/// Whether a plugin makes sound instead of processing its input (it ignores the input).
+pub fn is_generator(id: &str) -> bool {
+    id == "signal_generator"
 }
 
 /// Silence floor used by the dB helpers.
@@ -297,5 +576,22 @@ mod trait_default_tests {
             p.close_editor();
             assert!(p.editor().is_none(), "{}", info.id);
         }
+    }
+
+    #[test]
+    fn only_the_sampler_takes_samples() {
+        for info in plugins() {
+            let mut p = create(info.id).unwrap();
+            let s: Arc<dyn SampleSource> = Arc::new(SampleBuffer { sample_rate: 48_000.0, channels: vec![vec![0.0; 16]] });
+            assert_eq!(p.set_sample(Some(s)), info.id == "sampler", "{}", info.id);
+            assert_eq!(p.set_sample(None), info.id == "sampler", "{}", info.id);
+        }
+    }
+
+    #[test]
+    fn sample_buffer_frames_is_the_shortest_channel() {
+        let s = SampleBuffer { sample_rate: 44_100.0, channels: vec![vec![0.0; 10], vec![0.0; 7]] };
+        assert_eq!(s.frames(), 7);
+        assert_eq!(SampleBuffer::default().frames(), 0);
     }
 }

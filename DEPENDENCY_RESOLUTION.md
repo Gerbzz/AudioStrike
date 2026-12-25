@@ -1,7 +1,11 @@
 # Pinned dependency resolution
 
-The workspace pins `craft-ui 0.1.0` to [storytold/craft-libs](https://github.com/storytold/craft-libs) revision `5c874d51eeb3de70e735c8ce87a59a7dedd47675`; `Cargo.lock` records the same revision. The pinned [workspace manifest](https://github.com/storytold/craft-libs/blob/5c874d51eeb3de70e735c8ce87a59a7dedd47675/Cargo.toml), [UI manifest](https://github.com/storytold/craft-libs/blob/5c874d51eeb3de70e735c8ce87a59a7dedd47675/crates/ui/Cargo.toml), [NOTICE](https://github.com/storytold/craft-libs/blob/5c874d51eeb3de70e735c8ce87a59a7dedd47675/NOTICE), [MIT license](https://github.com/storytold/craft-libs/blob/5c874d51eeb3de70e735c8ce87a59a7dedd47675/LICENSE-MIT) and [Apache license](https://github.com/storytold/craft-libs/blob/5c874d51eeb3de70e735c8ce87a59a7dedd47675/LICENSE-APACHE) establish its source/license boundary. The dependency is a separate UI crate. Do not silently update the revision.
+The workspace replays [storytold/soundcraft](https://github.com/storytold/soundcraft) at `ec56f1882eddb4d624ae23f07ee0e931a9683087` (`v0.21.0`).
 
-The legacy converter adds RustCrypto `sha2 = =0.10.9`, MIT OR Apache-2.0; `Cargo.lock` includes that version and six supporting package records. The workspace states Rust 1.95 because the pinned UI dependency requires it. Windows Rust/Cargo 1.97.1 compiled the selected binaries and passed 612 workspace tests with one ignored; the minimum version itself was not separately tested.
-
-On a fresh Windows clone, fetch the pinned dependencies with `cargo fetch --locked --target x86_64-pc-windows-msvc`, then run the locked commands in [README.md](README.md). Offline commands require a populated local Cargo cache. Before distributing binaries, assemble the full transitive dependency license and notice inventory.
+- `storytold/craft-libs` pinned at `abe14c9628064da59e386335f6ae2a4ecc97b016` (includes `craft-ui`, `craft-audio`, `craft-midi`, `craft-audio-dsp`, `craft-atomic`, `craft-aaf`, `craft-scraft-format`, `craft-host`, `craft-keymap`, `craft-menu`, `craft-theme`, `craft-window`, `craft-automation`, `craft-control`).
+- `storytold/egui` family pinned at `c4550042e06a4bb43b2c453464b21e247e295dff` (`0.37`).
+- `storytold/winit` pinned at `3fd7ae64762f82a73b78bd24f453f82c4291067d`.
+- `storytold/cpal` pinned at `46a1628163deed5c3304e042897cf061df6e6ab1`.
+- Legacy converter dependency: RustCrypto `sha2 = "=0.10.9"` (already present in `Cargo.lock`), MIT OR Apache-2.0.
+- `craft-update` self-update checks and startup polling are disabled in AudioStrike (`crates/ui-egui/src/updates_ui.rs` and `apps/soundcraft/src/main.rs`).
+- Declared MSRV: Rust `1.95` (edition `2024`).

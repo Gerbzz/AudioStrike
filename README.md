@@ -57,7 +57,7 @@ The command leaves the old project and media untouched. The new session refers t
 
 ## Build from source
 
-Use Rust 1.95 or newer and reviewed Cargo dependencies. The UI dependency is pinned to `storytold/craft-libs` revision `5c874d51eeb3de70e735c8ce87a59a7dedd47675`.
+Use Rust 1.95 or newer and reviewed Cargo dependencies. The UI and shared media dependencies are pinned to `storytold/craft-libs` revision `abe14c9628064da59e386335f6ae2a4ecc97b016` and `storytold/egui` `0.37` (`c4550042e06a4bb43b2c453464b21e247e295dff`).
 
 ```powershell
 cargo fetch --locked --target x86_64-pc-windows-msvc
@@ -71,7 +71,7 @@ The Windows binaries are `audiostrike` and `audiostrike-cli`; retained `soundcra
 
 This is a **pre-alpha source checkpoint**. An earlier Windows workspace run passed 612 tests with one ignored, and a synthetic CLI conversion/edit/reopen/export path produced a non-silent WAV. For this README, a retained Windows executable was launched and exercised with the built-in synthesized demo: a track rename, volume change, Edit view, and Mix view were visually checked. This was not a new clean-checkout build or workspace test. Device playback, recording, third-party plugins, accessibility, general format fidelity, and release packaging remain unverified. No release binary is provided. [Screenshot provenance](docs/SCREENSHOT_PROVENANCE.md) records the executable hash, source match, capture steps, and image hashes.
 
-AudioStrike adapts the complete [SoundCraft](https://github.com/storytold/soundcraft) Rust source at `480b0b2dd75df388d79746a035652069a9bdcbc6`. The donor MIT/Apache licenses and `NOTICE` remain. [UPSTREAM.md](UPSTREAM.md) records provenance, [ATTRIBUTION.md](ATTRIBUTION.md) distinguishes included donor work and new documentation captures, and [DEPENDENCY_RESOLUTION.md](DEPENDENCY_RESOLUTION.md) records the pinned UI dependency. The original AudioStrike repository logo is included at [`assets/branding/AudioStrike.png`](assets/branding/AudioStrike.png); upstream brand assets and app icon are excluded. Integration of that logo as an executable icon has not been verified. A transitive binary notice audit remains before distribution.
+AudioStrike adapts the complete [SoundCraft](https://github.com/storytold/soundcraft) Rust source at `ec56f1882eddb4d624ae23f07ee0e931a9683087` (`v0.21.0`). The donor MIT/Apache licenses and `NOTICE` remain. [UPSTREAM.md](UPSTREAM.md) records provenance, [ATTRIBUTION.md](ATTRIBUTION.md) distinguishes included donor work and new documentation captures, and [DEPENDENCY_RESOLUTION.md](DEPENDENCY_RESOLUTION.md) records the pinned dependencies. Upstream auto-update checks (`craft-update`) are disabled. The original AudioStrike repository logo is included at [`assets/branding/AudioStrike.png`](assets/branding/AudioStrike.png); upstream brand assets and app icon are excluded. A transitive binary notice audit remains before distribution.
 
 Explore the other [PWDS Strike repositories](https://github.com/Gerbzz?tab=repositories&q=Strike).
 
