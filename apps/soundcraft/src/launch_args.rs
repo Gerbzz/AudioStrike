@@ -154,8 +154,8 @@ mod tests {
             assert!(help.contains(text), "{text}: {help}");
         }
         let help = command().render_help().to_string();
-        assert!(help.contains("[env: SOUNDCRAFT_CONTROL_PORT"), "{help}");
-        for var in ["SOUNDCRAFT_CONFIG_DIR", "SOUNDCRAFT_NO_PREFS", "SOUNDCRAFT_NO_SYSTEM_FONTS", "SOUNDCRAFT_WAYLAND", "RUST_LOG"] {
+        assert!(help.contains("[env: AUDIOSTRIKE_CONTROL_PORT"), "{help}");
+        for var in ["AUDIOSTRIKE_CONFIG_DIR", "AUDIOSTRIKE_NO_PREFS", "AUDIOSTRIKE_NO_SYSTEM_FONTS", "AUDIOSTRIKE_WAYLAND", "RUST_LOG"] {
             assert!(help.contains(&format!("\n  {var} ")), "{var}: {help}");
         }
     }

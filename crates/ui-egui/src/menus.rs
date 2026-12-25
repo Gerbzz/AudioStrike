@@ -39,7 +39,7 @@ pub const UI_COMMANDS: &[(&str, &str, &str, Option<&str>)] = &[
     ("session.open.cancel", "Cancel Opening Session", "", None),
     ("window.session_info", "Session Info", "", None),
     ("window.audio_health", "Session Audio Health", "", None),
-    ("window.about", "About SoundCraft", "", None),
+    ("window.about", "About AudioStrike", "", None),
     ("window.close", "Close Window", "Window > Close Window", Some("Cmd+W")),
     ("window.hide_floating", "Hide All Floating Windows", "Window > Hide All Floating Windows", Some("Cmd+Ctrl+W")),
     ("window.plugin", "Show Plugin Window", "", None),
@@ -370,9 +370,9 @@ pub fn menu_bar(app: &mut SoundApp, ui: &mut egui::Ui) {
         ui,
         |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button(crate::localization::text("SoundCraft"), |ui| {
+                ui.menu_button(crate::localization::text("AudioStrike"), |ui| {
                     ui.add_enabled_ui(menu_entries_enabled, |ui| {
-                        if ui.button(crate::localization::text("About SoundCraft")).clicked() {
+                        if ui.button(crate::localization::text("About AudioStrike")).clicked() {
                             app.ui.show_about = true;
                         }
                         if ui.add_enabled(preferences_enabled, egui::Button::new(crate::localization::text("Preferences..."))).clicked() {

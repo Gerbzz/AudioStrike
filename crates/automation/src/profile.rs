@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 /// Portable mode (#268): this file beside the executable keeps settings, autosaves, presets and
 /// logs in [`PORTABLE_DATA_DIR`] next to it instead of the user profile.
 pub const PORTABLE_MARKER: &str = "portable.txt";
-pub const PORTABLE_DATA_DIR: &str = "SoundCraftData";
+pub const PORTABLE_DATA_DIR: &str = "AudioStrikeData";
 /// The variable that overrides the settings folder.
-pub const CONFIG_DIR_VAR: &str = "SOUNDCRAFT_CONFIG_DIR";
+pub const CONFIG_DIR_VAR: &str = "AUDIOSTRIKE_CONFIG_DIR";
 
 /// The platform whose default settings folder applies.
 #[derive(Clone, Copy, Debug)]
@@ -59,10 +59,10 @@ pub fn config_dir_with(platform: Platform, env: impl Fn(&str) -> Option<OsString
         }
     }
     match platform {
-        Platform::Mac => env("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/SoundCraft")),
-        Platform::Windows => env("APPDATA").map(|a| PathBuf::from(a).join("SoundCraft")),
+        Platform::Mac => env("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/AudioStrike")),
+        Platform::Windows => env("APPDATA").map(|a| PathBuf::from(a).join("AudioStrike")),
         Platform::Other => {
-            env("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config"))).map(|c| c.join("soundcraft"))
+            env("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| env("HOME").map(|h| PathBuf::from(h).join(".config"))).map(|c| c.join("audiostrike"))
         }
     }
 }

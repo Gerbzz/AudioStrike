@@ -3,7 +3,6 @@ name = "soundcraft-ui-egui"
 description = "SoundCraft's egui user interface: Edit and Mix windows, transport, dialogs, control channel"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 rust-version = "1.95"
 repository.workspace = true
 

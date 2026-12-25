@@ -27,17 +27,17 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    /// The updater and its windows are for a Stable launch only.
+    /// The updater and its windows are disabled in AudioStrike (no upstream ArtCraft update checks).
     fn enabled(&self) -> bool {
-        self.stable_services
+        false
     }
 }
 
 impl Default for Runtime {
     fn default() -> Self {
         Self {
-            // The launch identity is selected before any UI state exists (main.rs `prepare_launch`).
-            stable_services: crate::os_window::stable_services_allowed(),
+            // AudioStrike never phones home to upstream storytold/soundcraft update feeds.
+            stable_services: false,
             #[cfg(not(target_arch = "wasm32"))]
             updater: Updater::new(&crate::UPDATE_APP, env!("CARGO_PKG_VERSION")),
             #[cfg(not(target_arch = "wasm32"))]
@@ -50,10 +50,10 @@ impl Default for Runtime {
 }
 
 impl SoundApp {
-    /// Whether the app asks for a newer release when it starts (off until the desktop app turns it on).
+    /// Disabled in AudioStrike: never checks for upstream SoundCraft updates.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn set_startup_update_check(&mut self, on: bool) {
-        self.updates_rt.startup_check = on;
+    pub fn set_startup_update_check(&mut self, _on: bool) {
+        self.updates_rt.startup_check = false;
     }
 
     /// Starts the helper of an update that waits for the app to close. Call it when the exit is certain.

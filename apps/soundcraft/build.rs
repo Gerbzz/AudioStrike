@@ -29,9 +29,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!("cargo:rerun-if-changed=../../assets/app-icon/soundcraft.ico");
-    println!("cargo:rerun-if-changed=../../assets/app-icon/soundcraft-nightly.ico");
-    println!("cargo:rerun-if-env-changed=SOUNDCRAFT_REQUIRE_WINRES");
+    println!("cargo:rerun-if-changed=../../assets/branding/AudioStrike.ico");
+    println!("cargo:rerun-if-env-changed=AUDIOSTRIKE_REQUIRE_WINRES");
     println!("cargo:rerun-if-env-changed=SOUNDCRAFT_VERSION");
     println!("cargo:rerun-if-env-changed=SOUNDCRAFT_OVERRIDE_VERSION");
     let built_version = if nightly {
@@ -54,24 +53,24 @@ fn main() {
         return;
     }
     let mut res = winresource::WindowsResource::new();
-    res.set_icon(build_channel::windows_icon_path(nightly))
-        .set("ProductName", if nightly { "SoundCraft Nightly" } else { "SoundCraft" })
-        .set("FileDescription", if nightly { "SoundCraft Nightly digital audio workstation" } else { "SoundCraft digital audio workstation" })
-        .set("CompanyName", "Learning Machines LLC")
-        .set("LegalCopyright", "Copyright (c) the SoundCraft authors. MIT OR Apache-2.0.")
-        .set("OriginalFilename", "soundcraft.exe")
-        .set("InternalName", "soundcraft");
+    res.set_icon("../../assets/branding/AudioStrike.ico")
+        .set("ProductName", "AudioStrike")
+        .set("FileDescription", "AudioStrike digital audio workstation")
+        .set("CompanyName", "Pro Web Dev Solutions (PWDS Strike)")
+        .set("LegalCopyright", "SoundCraft contributors and AudioStrike contributors. MIT OR Apache-2.0.")
+        .set("OriginalFilename", "audiostrike.exe")
+        .set("InternalName", "audiostrike");
     if nightly {
         // The Launcher verifies the PE ProductVersion against the exact feed identity, not FileVersion.
         res.set("ProductVersion", &built_version);
     }
     if let Err(e) = res.compile() {
-        if std::env::var_os("SOUNDCRAFT_REQUIRE_WINRES").is_some() {
+        if std::env::var_os("AUDIOSTRIKE_REQUIRE_WINRES").is_some() {
             // The workspace denies `clippy::panic`, build scripts included: stop the build with
             // the reason on stderr.
             eprintln!("embedding Windows resources failed: {e}");
             std::process::exit(1);
         }
-        println!("cargo:warning=soundcraft.exe built without icon/version resources: {e}");
+        println!("cargo:warning=audiostrike.exe built without icon/version resources: {e}");
     }
 }

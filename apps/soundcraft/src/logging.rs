@@ -39,7 +39,7 @@ use std::time::SystemTime;
 use log::LevelFilter;
 
 /// The current log file's name inside the log directory.
-pub const LOG_FILE: &str = "soundcraft.log";
+pub const LOG_FILE: &str = "audiostrike.log";
 /// The log directory inside the settings directory.
 pub const LOG_DIR: &str = "logs";
 /// How many previous logs are kept (`soundcraft.1.log` … `soundcraft.<KEEP>.log`).
@@ -145,7 +145,7 @@ fn utc_parts(secs: i64, nanos: u32) -> (i64, chrono::NaiveDateTime) {
 }
 
 fn numbered(dir: &Path, n: usize) -> PathBuf {
-    if n == 0 { dir.join(LOG_FILE) } else { dir.join(format!("soundcraft.{n}.log")) }
+    if n == 0 { dir.join(LOG_FILE) } else { dir.join(format!("audiostrike.{n}.log")) }
 }
 
 /// Shift the previous logs up one (`.log` → `.1.log` → … → `.<KEEP>.log`, the oldest dropped)

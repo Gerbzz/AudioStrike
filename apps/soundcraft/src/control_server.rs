@@ -103,7 +103,7 @@ pub fn start(port: u16, ctx: egui::Context, settings: Option<&Path>) -> Receiver
     // Only a server that is running is announced; the listener went with the thread that failed.
     match spawned {
         Ok(_) => {
-            println!("SOUNDCRAFT_CONTROL_PORT={actual}");
+            println!("AUDIOSTRIKE_CONTROL_PORT={actual}");
             println!("SOUNDCRAFT_CONTROL_TOKEN_FILE={}", token_file.display());
         }
         Err(e) => {

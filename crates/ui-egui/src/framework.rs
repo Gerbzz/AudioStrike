@@ -129,11 +129,11 @@ pub fn install_headless(ctx: &egui::Context) {
     }
 }
 
-/// Who SoundCraft is to the framework's dialogs (the update dialogs show its name and icon).
+/// Who AudioStrike is to the framework's dialogs.
 pub(crate) fn host() -> Arc<Host> {
     Arc::new(
-        Host::builder(AppInfo { id: "soundcraft", name: "SoundCraft", version: env!("CARGO_PKG_VERSION") })
-            .icon_png(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.soundcraft.png"))
+        Host::builder(AppInfo { id: "audiostrike", name: "AudioStrike", version: env!("CARGO_PKG_VERSION") })
+            .icon_png(include_bytes!("../../../assets/branding/AudioStrike.png"))
             .build(),
     )
 }

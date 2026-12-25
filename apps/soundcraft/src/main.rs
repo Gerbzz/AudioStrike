@@ -215,7 +215,7 @@ fn open_dialog(name: &str, extensions: &[&str]) -> rfd::FileDialog {
 /// (`exts`, the caller's, for a plugin preset: they depend on the plugin's format).
 fn open_filter<'a>(purpose: &str, exts: &'a [&'a str]) -> (&'static str, &'a [&'a str]) {
     match purpose {
-        "session.open" | "session.new" | "file.import_session_data" => ("SoundCraft Session", &["scraft"]),
+        "session.open" | "session.new" | "file.import_session_data" => ("AudioStrike/SoundCraft Session", &["scraft"]),
         "file.import_aaf" => ("Session data (AAF, OMF)", &["aaf", "omf"]),
         "file.import_midi" => ("MIDI", &["mid", "midi", "smf"]),
         "file.import_video" => ("Video", &["mp4", "mov", "m4v", "mkv", "webm"]),
@@ -262,7 +262,7 @@ fn save_filter(purpose: &str) -> Option<(&'static str, &'static [&'static str])>
         "file.export_clip_groups" => Some(("Clip Groups", &[soundcraft_engine::clip_group_file::EXTENSION])),
         "track.save_preset" => None,
         "ui.theme.export" => Some(("Theme", &["json"])),
-        _ => Some(("SoundCraft Session", &["scraft"])),
+        _ => Some(("AudioStrike/SoundCraft Session", &["scraft"])),
     }
 }
 
@@ -287,7 +287,7 @@ fn agents(ctx: &egui::Context, dir: Option<std::path::PathBuf>, control_port: Op
         Some(dir) => cli::write_settings(dir, settings, connect_agents).map_err(|e| format!("couldn't save the agent settings: {e}")),
         None => Err("SoundCraft has no settings folder, so the agent settings can't be saved".into()),
     });
-    let app = format!("SoundCraft {}", env!("SOUNDCRAFT_BUILT_VERSION"));
+    let app = format!("AudioStrike {}", env!("SOUNDCRAFT_BUILT_VERSION"));
     let scope_dir = dir.clone();
     let scope: soundcraft_ui_egui::agents::ScopeFn = Box::new(move |folders| agent_scope(folders, scope_dir.as_deref()));
     let agents = soundcraft_ui_egui::agents::Agents::new(dir, app, switch, connect_agents, settings, save, scope);
@@ -307,23 +307,9 @@ fn agent_scope(
     Ok(soundcraft_ui_egui::control::AgentScope { folders: soundcraft_automation::agents::folders_answer(Some(&roots)), roots })
 }
 
-/// The window, Dock, taskbar and Alt-Tab icon. macOS gets Apple's icon grid (transparent margin);
-/// elsewhere the full tile. Regenerate with `packaging/icons.sh`.
-fn app_icon() -> Option<egui::IconData> {
-    let nightly = build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1;
-    #[cfg(target_os = "macos")]
-    let png: &[u8] = if nightly {
-        include_bytes!("../../../assets/app-icon/soundcraft-nightly-macos-512.png")
-    } else {
-        include_bytes!("../../../assets/app-icon/soundcraft-macos-512.png")
-    };
-    #[cfg(not(target_os = "macos"))]
-    let png: &[u8] = if nightly {
-        include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.soundcraft-nightly.png")
-    } else {
-        include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.soundcraft.png")
-    };
-    eframe::icon_data::from_png_bytes(png).map_err(|e| log::warn!("app icon: {e}")).ok()
+/// Approved artwork resized from its full canvas, preserving centering and padding.
+fn app_icon() -> egui::IconData {
+    egui::IconData { rgba: include_bytes!("../../../assets/branding/AudioStrike-128.rgba").to_vec(), width: 128, height: 128 }
 }
 
 /// Set the immutable Windows AUMID for the Nightly flavor before any window or COM service.
@@ -414,14 +400,7 @@ fn main() -> eframe::Result {
     let Some(arguments) = prepare_launch() else { return Ok(()) };
     // The compiled identity, so About and diagnostics report the Nightly feed version verbatim.
     soundcraft_ui_egui::set_build_version(env!("SOUNDCRAFT_BUILT_VERSION").to_owned());
-    // Windows: the update helper is a copy of this program started with `--finish-update`.
-    // Nightly has no updater of its own: ArtCraft Launcher carries the next build.
-    #[cfg(windows)]
-    if !launch_profile::current().is_nightly()
-        && let Some(result) = craft_update::self_update::finish(&soundcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
-    {
-        std::process::exit(i32::from(result.is_err()));
-    }
+    // Upstream ArtCraft self-update helper is disabled in AudioStrike.
     // First, so every start-up record (and the engine's panic hook, installed with the first
     // Engine) is captured; see `logging`.
     let logger = logging::install(env::rust_log().as_deref());
@@ -430,9 +409,9 @@ fn main() -> eframe::Result {
     // After the arguments and the logger: reading resolves the settings folder, which creates it,
     // and a malformed switch is logged.
     let env = Env::read();
-    let (demo, no_audio, no_update_check, control_port) = (launch.demo, launch.no_audio, launch.no_update_check, launch.control_port);
+    let (demo, no_audio, _no_update_check, control_port) = (launch.demo, launch.no_audio, launch.no_update_check, launch.control_port);
     let files = launch.files;
-    log::info!("SoundCraft {}", soundcraft_automation::args::long_version());
+    log::info!("AudioStrike {}", soundcraft_automation::args::long_version());
     // The log file lives in the settings directory; opened after the arguments, so `--version`
     // leaves no file behind. Records logged until now are written to it first. Runs without
     // preferences (agents' test runs) log to standard error only, so they don't rotate away the
@@ -476,6 +455,7 @@ fn main() -> eframe::Result {
     }
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(app_icon())
             .with_title(os_window::name_for(os_window::identity()))
             .with_inner_size(sane_window_size(prefs.window_size))
             .with_maximized(prefs.window_maximized)
@@ -487,9 +467,6 @@ fn main() -> eframe::Result {
         clipboard_shortcuts: false,
         ..Default::default()
     };
-    if let Some(icon) = app_icon() {
-        options.viewport = options.viewport.with_icon(icon);
-    }
     // The menu bar's key equivalents for the Mix window, whose input the app's hook doesn't see.
     #[cfg(target_os = "macos")]
     let other_viewports = std::sync::Arc::new(native_menu::OtherViewports::default());
@@ -571,8 +548,8 @@ fn main() -> eframe::Result {
         };
         let mut app = SoundApp::new(engine, player, services());
         app.plugin_crash_notices = plugin_crash_notices;
-        // Nightly is updated by ArtCraft Launcher only, never from inside the app.
-        app.set_startup_update_check(!no_update_check && !launch_profile::current().is_nightly());
+        // Upstream ArtCraft auto-update checks are disabled in AudioStrike.
+        app.set_startup_update_check(false);
         app.set_system_fonts(env.system_fonts());
         app.autosave_dir = env.config_dir.as_ref().map(|d| d.join("Autosave"));
         app.leftovers = app.autosave_dir.as_deref().map(soundcraft_engine::autosave::leftovers).unwrap_or_default();

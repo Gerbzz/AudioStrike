@@ -332,7 +332,7 @@ mod config_tests {
             let actual = config_dir_with(
                 platform,
                 |name| {
-                    assert_eq!(name, "SOUNDCRAFT_CONFIG_DIR");
+                    assert_eq!(name, "AUDIOSTRIKE_CONFIG_DIR");
                     Some(OsString::from("isolated/settings"))
                 },
                 None,
@@ -349,7 +349,7 @@ mod config_tests {
                 config_dir_with(
                     platform,
                     |name| {
-                        assert_eq!(name, "SOUNDCRAFT_CONFIG_DIR");
+                        assert_eq!(name, "AUDIOSTRIKE_CONFIG_DIR");
                         Some(OsString::new())
                     },
                     None,
@@ -363,10 +363,10 @@ mod config_tests {
     #[test]
     fn config_unset_override_keeps_platform_defaults() {
         let vars = [("HOME", "/user"), ("APPDATA", "/roaming"), ("XDG_CONFIG_HOME", "/xdg")];
-        assert_eq!(resolve(Platform::Mac, &vars), Some(PathBuf::from("/user/Library/Application Support/SoundCraft")));
-        assert_eq!(resolve(Platform::Windows, &vars), Some(PathBuf::from("/roaming/SoundCraft")));
-        assert_eq!(resolve(Platform::Other, &vars), Some(PathBuf::from("/xdg/soundcraft")));
-        assert_eq!(resolve(Platform::Other, &[("HOME", "/user")]), Some(PathBuf::from("/user/.config/soundcraft")));
+        assert_eq!(resolve(Platform::Mac, &vars), Some(PathBuf::from("/user/Library/Application Support/AudioStrike")));
+        assert_eq!(resolve(Platform::Windows, &vars), Some(PathBuf::from("/roaming/AudioStrike")));
+        assert_eq!(resolve(Platform::Other, &vars), Some(PathBuf::from("/xdg/audiostrike")));
+        assert_eq!(resolve(Platform::Other, &[("HOME", "/user")]), Some(PathBuf::from("/user/.config/audiostrike")));
         for platform in [Platform::Mac, Platform::Windows, Platform::Other] {
             assert_eq!(resolve(platform, &[]), None);
         }
@@ -378,16 +378,16 @@ mod config_tests {
         let _ = std::fs::remove_dir_all(&exe);
         std::fs::create_dir_all(&exe).unwrap();
         let vars = [("APPDATA", "/roaming")];
-        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/SoundCraft")), "no marker: the profile");
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/AudioStrike")), "no marker: the profile");
         std::fs::write(exe.join("portable.txt"), b"").unwrap();
-        assert_eq!(resolve_with_exe(&vars, &exe), Some(exe.join("SoundCraftData")));
-        assert!(exe.join("SoundCraftData").is_dir());
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(exe.join("AudioStrikeData")));
+        assert!(exe.join("AudioStrikeData").is_dir());
         // The explicit override still wins.
-        assert_eq!(resolve_with_exe(&[("SOUNDCRAFT_CONFIG_DIR", "/custom")], &exe), Some(PathBuf::from("/custom")));
+        assert_eq!(resolve_with_exe(&[("AUDIOSTRIKE_CONFIG_DIR", "/custom")], &exe), Some(PathBuf::from("/custom")));
         // A data folder that can't be made (a file is in the way) falls back to the profile.
-        std::fs::remove_dir_all(exe.join("SoundCraftData")).unwrap();
-        std::fs::write(exe.join("SoundCraftData"), b"").unwrap();
-        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/SoundCraft")));
+        std::fs::remove_dir_all(exe.join("AudioStrikeData")).unwrap();
+        std::fs::write(exe.join("AudioStrikeData"), b"").unwrap();
+        assert_eq!(resolve_with_exe(&vars, &exe), Some(PathBuf::from("/roaming/AudioStrike")));
         std::fs::remove_dir_all(exe).unwrap();
     }
 
@@ -398,7 +398,7 @@ mod config_tests {
     #[test]
     fn a_validated_nightly_profile_replaces_every_settings_root() {
         let nightly = PathBuf::from("/launcher/profiles/soundcraft");
-        let vars = [("SOUNDCRAFT_CONFIG_DIR", "/custom"), ("HOME", "/user"), ("APPDATA", "/roaming"), ("XDG_CONFIG_HOME", "/xdg")];
+        let vars = [("AUDIOSTRIKE_CONFIG_DIR", "/custom"), ("HOME", "/user"), ("APPDATA", "/roaming"), ("XDG_CONFIG_HOME", "/xdg")];
         for platform in [Platform::Mac, Platform::Windows, Platform::Other] {
             let dir = config_dir_with(
                 platform,
@@ -418,7 +418,7 @@ mod config_tests {
         let vars = [("XDG_CONFIG_HOME", "/xdg")];
         let dir =
             config_dir_with(Platform::Other, |name| vars.iter().find_map(|(key, value)| (*key == name).then(|| OsString::from(value))), None, None);
-        assert_eq!(dir, Some(PathBuf::from("/xdg/soundcraft")));
+        assert_eq!(dir, Some(PathBuf::from("/xdg/audiostrike")));
     }
 
     #[cfg(unix)]

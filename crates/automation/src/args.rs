@@ -21,7 +21,7 @@ use crate::ControlTarget;
 #[derive(Args)]
 pub struct ControlClientArgs {
     /// The app's control port or host:port
-    #[arg(long, value_name = "P", env = "SOUNDCRAFT_CONTROL_PORT", default_value = "7979", value_parser = control_target)]
+    #[arg(long, value_name = "P", env = "AUDIOSTRIKE_CONTROL_PORT", default_value = "7979", value_parser = control_target)]
     pub port: ControlTarget,
     /// The file the app keeps its control token in (it prints it as SOUNDCRAFT_CONTROL_TOKEN_FILE=
     /// when it starts) [default: $SOUNDCRAFT_CONTROL_TOKEN_FILE, else the app's settings or temp
@@ -37,7 +37,7 @@ pub struct ControlServerArgs {
     /// Start the localhost JSON-lines control server on this port (0 picks a free port and prints
     /// it)
     // allow_negative_numbers makes `--control -1` a bad port rather than an unexpected argument.
-    #[arg(long, value_name = "PORT", env = "SOUNDCRAFT_CONTROL_PORT", value_parser = control_target, allow_negative_numbers = true)]
+    #[arg(long, value_name = "PORT", env = "AUDIOSTRIKE_CONTROL_PORT", value_parser = control_target, allow_negative_numbers = true)]
     pub control: Option<ControlTarget>,
 }
 

@@ -38,9 +38,9 @@ fn write_help() -> &'static str {
     with_formats(&C, "The audio file to write; its extension picks the format ", ENCODE_EXTENSIONS, "")
 }
 
-/// soundcraft-cli: SoundCraft without a window
+/// audiostrike-cli: AudioStrike without a window
 #[derive(Parser)]
-#[command(name = "soundcraft-cli", version = long_version(), propagate_version = true, arg_required_else_help = true)]
+#[command(name = "audiostrike-cli", version = long_version(), propagate_version = true, arg_required_else_help = true)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Command,
@@ -50,6 +50,8 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     Info(InfoArgs),
     Convert(ConvertArgs),
+    /// Convert a legacy `.audiostrike` project directory to a new `.scraft` session without mutating the source
+    MigrateLegacy(MigrateLegacyArgs),
     Run(RunArgs),
     Script(ScriptArgs),
     Commands(CommandsArgs),
@@ -59,6 +61,20 @@ pub(crate) enum Command {
     Parity(ParityArgs),
     /// List the built-in plugins
     Plugins,
+}
+
+/// Convert a legacy `.audiostrike` project directory to a new `.scraft` session without mutating the source
+#[derive(Args)]
+pub(crate) struct MigrateLegacyArgs {
+    /// Source `.audiostrike` directory
+    #[arg(value_name = "SOURCE.audiostrike")]
+    pub(crate) source: PathBuf,
+    /// Destination `.scraft` file (must not already exist and must be outside SOURCE)
+    #[arg(value_name = "OUTPUT.scraft")]
+    pub(crate) output: PathBuf,
+    /// Explicitly omit legacy undo/redo history (which remains in the original project)
+    #[arg(long)]
+    pub(crate) current_state_only: bool,
 }
 
 /// Print an audio file's format as JSON, or a .scraft session's summary
@@ -278,6 +294,7 @@ impl Command {
             Self::Script(a) => a.engine.check_outputs(Some(&a.file)),
             Self::Info(_)
             | Self::Convert(_)
+            | Self::MigrateLegacy(_)
             | Self::Commands(_)
             | Self::Describe(_)
             | Self::App(_)

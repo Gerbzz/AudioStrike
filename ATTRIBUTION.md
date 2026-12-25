@@ -1,88 +1,18 @@
-# Attribution
+# AudioStrike source attribution
 
-Every asset bundled with or committed to SoundCraft is listed here with its author, source and
-license. `cargo xtask assets` fails CI when a tracked asset file has no row.
+The complete workstation foundation derives from [SoundCraft](https://github.com/storytold/soundcraft) at `ec56f1882eddb4d624ae23f07ee0e931a9683087` (`v0.21.0`), by the ArtCraft Team and SoundCraft contributors. Its original dual-license files and `NOTICE` are included. The AudioStrike binary identity, preferences and control env names, disabled upstream updater, legacy converter (`crates/engine/src/legacy.rs`), and branding bindings were applied on top of upstream.
 
-**Rule:** no Avid, Pro Tools, Adobe or other proprietary icons, images, sounds or presets — ever.
-Assets must be original, public domain (CC0) or permissively licensed. See `AGENTS.md`.
+No donor app icon (`assets/app-icon/`), restricted ArtCraft brand files (`docs/brand/`), upstream `.github/` workflows, or agent rule files (`AGENTS.md`, `CLAUDE.md`) are included. [UPSTREAM_ATTRIBUTION.md](UPSTREAM_ATTRIBUTION.md) is the donor's historical inventory; its rows for omitted files are not a claim that those assets ship here.
 
-## Icons
+## Included first-party assets
 
-All UI icons (tools, transport, track buttons) are drawn procedurally in
-`crates/ui-egui/src/icons.rs` by the SoundCraft contributors (MIT OR Apache-2.0). No UI icon image
-files are used. The app icon (`assets/app-icon/`, a singing nightingale drawn as original SVG by
-the SoundCraft contributors) is listed under Files below.
+| Path | Author and source | Terms and notes |
+| --- | --- | --- |
+| `assets/branding/AudioStrike.png` | Approved original AudioStrike artwork; extraction and pixel verification are recorded in `assets/branding/provenance.json` | First-party Strike suite artwork. |
+| `assets/branding/AudioStrike.ico` | Deterministic multi-size ICO generated from `AudioStrike.png` | Embedded into `audiostrike.exe` via `apps/soundcraft/build.rs`. |
+| `assets/branding/AudioStrike-128.rgba` | 128x128 RGBA derivative of `AudioStrike.png` | Embedded window icon via `include_bytes!` in `apps/soundcraft/src/main.rs`. |
+| `assets/screenshots/audiostrike-edit.png` | Direct Windows AudioStrike screenshot of the source-generated “Midnight Groove” demo | Documentation image (captured on pre-upgrade baseline). |
+| `assets/screenshots/audiostrike-track-edit.png` | Direct screenshot after renaming one track in the demo | Documentation image (captured on pre-upgrade baseline). |
+| `assets/screenshots/audiostrike-mix.png` | Direct screenshot after setting that track to −8 dB and opening Mix | Documentation image (captured on pre-upgrade baseline). |
 
-## Audio
-
-The demo session's audio (drums, bass, pad) and its MIDI parts are synthesised in code in
-`crates/engine/src/demo.rs` by the SoundCraft contributors (MIT OR Apache-2.0). No sample files
-are bundled.
-
-The CLI test `run_imports_a_midi_file_and_bounces_audible_wav` in
-`apps/soundcraft-cli/tests/it/behaviour.rs` writes an original Standard MIDI File fixture at
-runtime. The SoundCraft contributors encoded a single quarter-note middle C by hand in format 0
-(MIT OR Apache-2.0).
-
-## Fonts
-
-SoundCraft ships one font file, for the web build only. Everything else is the default fonts
-shipped inside the `egui` crate (Ubuntu-Light: Ubuntu Font Licence 1.0; Hack: MIT; Noto Emoji:
-OFL-1.1; emoji-icon-font: MIT) and, at runtime, the operating system's own UI fonts when available
-(never redistributed).
-
-The browser cannot reach the operating system's fonts, and egui's bundled faces carry no Han
-glyphs, so a Simplified Chinese interface would draw boxes. `assets/fonts/NotoSansSC-SoundCraftSubset.ttf`
-is therefore compiled into the web build alone (`crates/ui-egui/src/fonts.rs`): a subset of the
-Noto Sans SC variable font, pinned at weight 400 and reduced with fontTools to the UI glyph set
-(the zh-Hans catalog, GB 2312 level-1 common characters, ASCII, Latin-1 letters and the UI's
-punctuation, arrows and triangles; about 1.1 MiB). It is SIL Open Font License 1.1 — see
-`assets/fonts/OFL.txt`. Native builds never embed it and keep drawing with system fonts.
-
-## Bundled egui font icons
-
-These dependency fonts are embedded by the pinned egui font definitions; no font file is added
-here. The subset uses default_fonts; the parent face uses monochrome_emoji_fonts.
-
-| Asset | Author | Source | Licence |
-|---|---|---|---|
-| `epaint_default_fonts/fonts/egui-icons.ttf` | John Slegers (emoji-icon-font) | https://github.com/storytold/egui/blob/6d518fc799681571963842f95b55a6b68431b15a/crates/epaint_default_fonts/fonts/egui-icons.txt; original https://github.com/jslegers/emoji-icon-font | MIT (complete copyright and permission text in NOTICE) |
-| `epaint_default_fonts/fonts/emoji-icon-font.ttf` | John Slegers | https://github.com/storytold/egui/blob/6d518fc799681571963842f95b55a6b68431b15a/crates/epaint_default_fonts/fonts/emoji-icon-font-mit-license.txt; original https://github.com/jslegers/emoji-icon-font | MIT (complete copyright and permission text in NOTICE) |
-
-## Files
-
-| Path | Author | Source | License |
-|---|---|---|---|
-| `docs/brand/artcraft-logo.svg` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) |
-| `docs/brand/artcraft-logo.png` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `docs/brand/artcraft-logo-white.svg` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `docs/brand/artcraft-logo-white.png` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `docs/brand/artcraft-mark.svg` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `docs/brand/artcraft-mark.png` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `docs/brand/artcraft-mark-black.svg` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `docs/brand/artcraft-mark-black.png` | ArtCraft Team | ArtCraft brand assets | ArtCraft brand terms |
-| `assets/fonts/NotoSansSC-SoundCraftSubset.ttf` | Google LLC / Noto Project Authors | Noto Sans SC variable font, subset to the UI glyph set and pinned at weight 400 (generated with fontTools by `docs/i18n/tools/subset_web_font.py`) | SIL Open Font License 1.1 (`assets/fonts/OFL.txt`) |
-| `assets/fonts/OFL.txt` | Noto Project Authors / SIL | SIL Open Font License 1.1 text | OFL-1.1 |
-| `assets/app-icon/icon.svg` | SoundCraft contributors | original (hand-placed SVG paths; placeholder app icon) | MIT OR Apache-2.0 |
-| `packaging/macos/dmg/` (all files) | @XusBadia | original (macOS DMG window background and layout, from the app icon; see `packaging/macos/dmg/README.md`) | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft-1024.png` | SoundCraft contributors | original, rendered from `icon.svg` | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft-macos-512.png` | SoundCraft contributors | original, rendered from `icon.svg` | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft.icns` | SoundCraft contributors | original, rendered from `icon.svg` | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft.ico` | SoundCraft contributors | original, rendered from `icon.svg` | MIT OR Apache-2.0 |
-| `assets/app-icon/hicolor/` | SoundCraft contributors | original, rendered from `icon.svg` (16–512 px PNGs and the scalable SVG) | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft-nightly.png` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft-nightly-macos-512.png` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft-nightly.icns` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
-| `assets/app-icon/soundcraft-nightly.ico` | SoundCraft contributors | original, rendered from `icon.svg` with the Nightly badge | MIT OR Apache-2.0 |
-| `docs/images/` | SoundCraft contributors | screenshots of SoundCraft rendered from the synthesised demo session | MIT OR Apache-2.0 |
-
-## Code
-
-CleanQ, the 24-band dynamic EQ (`crates/dsp/src/plugins/cleanq.rs`, `crates/dsp/src/plugins/cleanq/`,
-`crates/ui-egui/src/panels/cleanq_editor.rs` and `crates/ui-egui/src/panels/cleanq_editor/`), is
-@s0lidr0ck's own work. They wrote it in their own repository, s0lidr0ck/FreeDAWm (at `fbe3471`), and
-contribute it here under Apache-2.0 OR MIT. It is not taken from another product.
-
-## FreeBSD audio
-
-The FreeBSD build uses [Storytold’s CPAL 0.18.2 fork](https://github.com/storytold/cpal/tree/46a1628163deed5c3304e042897cf061df6e6ab1) (Apache-2.0) with the [pulseaudio 0.3.2 client](https://crates.io/crates/pulseaudio/0.3.2) (MIT). Its licence is in `NOTICE`.
+The pinned `craft-*` crates are from [storytold/craft-libs](https://github.com/storytold/craft-libs) revision `abe14c9628064da59e386335f6ae2a4ecc97b016`, MIT OR Apache-2.0. The added RustCrypto `sha2 0.10.9` is MIT OR Apache-2.0. A complete transitive binary redistribution inventory remains a release task.

@@ -105,10 +105,26 @@ fn session_settings(command: &Command, resolve: impl FnOnce() -> Option<PathBuf>
     }
 }
 
+fn migrate_legacy(args: &args::MigrateLegacyArgs, out: &mut dyn Write) -> Result<(), CliError> {
+    let report = soundcraft_engine::legacy::convert_legacy(&args.source, &args.output, args.current_state_only)?;
+    outln!(out, "wrote {}: {} sources, {} tracks, {} clips", args.output.display(), report.sources, report.tracks, report.clips);
+    outln!(out, "The new session references media in {}. Keep the original project directory and media unchanged.", report.source_root.display());
+    if report.omitted_undo > 0 || report.omitted_redo > 0 {
+        outln!(
+            out,
+            "Current state only: {} undo and {} redo snapshots remain solely in the original project.",
+            report.omitted_undo,
+            report.omitted_redo
+        );
+    }
+    Ok(())
+}
+
 fn dispatch(command: Command, settings: Option<&Path>, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), CliError> {
     match command {
         Command::Info(a) => info(&a, out, err)?,
         Command::Convert(a) => convert(&a, out)?,
+        Command::MigrateLegacy(a) => migrate_legacy(&a, out)?,
         Command::Run(a) => run_cmds(&a, settings, out, err)?,
         Command::Script(a) => script(&a, settings, out, err)?,
         Command::Commands(a) => commands(&a, out),

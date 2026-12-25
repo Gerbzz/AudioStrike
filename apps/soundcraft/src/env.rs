@@ -10,16 +10,16 @@ use std::path::PathBuf;
 
 use crate::switch::Switch;
 
-pub(crate) const CONFIG_DIR: &str = "SOUNDCRAFT_CONFIG_DIR";
-pub(crate) const NO_PREFS: &str = "SOUNDCRAFT_NO_PREFS";
-pub(crate) const NO_SYSTEM_FONTS: &str = "SOUNDCRAFT_NO_SYSTEM_FONTS";
-pub(crate) const WAYLAND: &str = "SOUNDCRAFT_WAYLAND";
+pub(crate) const CONFIG_DIR: &str = "AUDIOSTRIKE_CONFIG_DIR";
+pub(crate) const NO_PREFS: &str = "AUDIOSTRIKE_NO_PREFS";
+pub(crate) const NO_SYSTEM_FONTS: &str = "AUDIOSTRIKE_NO_SYSTEM_FONTS";
+pub(crate) const WAYLAND: &str = "AUDIOSTRIKE_WAYLAND";
 pub(crate) const RUST_LOG: &str = "RUST_LOG";
 
 /// The variables and their `--help` lines, in the order `--help` lists them.
 pub(crate) const VARS: &[(&str, &str)] = &[
     // Read by clap (`env =` on `--control`), not by `Env`.
-    ("SOUNDCRAFT_CONTROL_PORT", "The --control fallback: a port or host:port, ignored for another host"),
+    ("AUDIOSTRIKE_CONTROL_PORT", "The --control fallback: a port or host:port, ignored for another host"),
     (CONFIG_DIR, "The settings folder (ui.json, Autosave, Presets, Templates, logs); empty: none (unlike the others, where empty counts as unset)"),
     (NO_PREFS, "1 doesn't read or write preferences and logs to stderr only; 0 or unset is off"),
     (NO_SYSTEM_FONTS, "1 uses the built-in fonts only; 0 or unset is off"),
@@ -119,7 +119,7 @@ mod tests {
         assert_eq!(lookup(&[(CONFIG_DIR, ""), ("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")]).config_dir, None);
         assert_eq!(lookup(&[(CONFIG_DIR, "/c"), ("HOME", "/h")]).config_dir, Some(PathBuf::from("/c")));
         let unset = lookup(&[("HOME", "/h"), ("APPDATA", "/h"), ("XDG_CONFIG_HOME", "/x")]).config_dir;
-        assert!(unset.is_some_and(|d| d.ends_with("SoundCraft") || d.ends_with("soundcraft") || d.ends_with("SoundCraftData")));
+        assert!(unset.is_some_and(|d| d.ends_with("AudioStrike") || d.ends_with("audiostrike") || d.ends_with("AudioStrikeData")));
         // Disabling preferences doesn't depend on the folder.
         let env = lookup(&[(CONFIG_DIR, "/c"), (NO_PREFS, "1")]);
         assert!(env.config_dir.is_some() && !env.prefs_enabled());

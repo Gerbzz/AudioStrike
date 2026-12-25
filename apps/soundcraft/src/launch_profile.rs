@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(spec.stable_package_id, "ai.storyteller.soundcraft");
         assert_eq!(spec.nightly_package_id, "ai.storyteller.soundcraft.nightly");
         assert_eq!(spec.profile_root_env, None);
-        assert_eq!(spec.forbidden_env_vars, &["SOUNDCRAFT_CONFIG_DIR"]);
+        assert_eq!(spec.forbidden_env_vars, &["AUDIOSTRIKE_CONFIG_DIR"]);
         assert_eq!(spec.portable_markers, &["portable.txt"]);
         assert_eq!(spec.folder_only_entries, &["Autosave", "Presets", "Templates", "logs"]);
     }
