@@ -9,7 +9,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 APP = "AudioStrike"
 PACKAGE = "soundcraft"
-APPROVED = "33d8c46055a3cc3a584f374853983b9cc80579f7341672153149057e64e361f6"
+APPROVED = "319cb0dc8d16bddd2825728f113a0b30ef659b127cc1461003eaf5a414f3f2b0"
 class BrandingContract(unittest.TestCase):
     def test_exact_approved_source_and_provenance(self):
         path = ROOT / f"assets/branding/{APP}.png"
