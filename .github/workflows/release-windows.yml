@@ -2,16 +2,26 @@ name: Release Windows x64
 
 on:
   workflow_dispatch:
+    inputs:
+      require_signed:
+        description: "Fail the build if Azure Artifact Signing is not configured"
+        required: false
+        type: boolean
+        default: false
   push:
     tags:
       - "v*"
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   build-windows-x64:
     runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
     env:
       CARGO_TERM_COLOR: always
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
@@ -82,20 +92,10 @@ jobs:
           & (Join-Path $binDir 'audiostrike-cli.exe') --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package AudioStrike-windows-x64.zip and build-manifest.json
+      - name: Stage portable release files
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $cargoToml = Get-Content -LiteralPath 'Cargo.toml'
-          $inPkg = $false
-          $version = $null
-          foreach ($line in $cargoToml) {
-            if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
-            if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $version = $Matches[1]; break }
-          }
-          if (-not $version) { throw 'Could not determine [workspace.package] version from Cargo.toml' }
-
-          $commit = (git rev-parse HEAD).Trim()
           $binDir = "target/$env:TARGET/release"
           $distDir = 'dist'
           $stageDir = Join-Path $distDir 'AudioStrike-windows-x64'
@@ -110,6 +110,131 @@ jobs:
           foreach ($doc in @('README.md', 'PROJECT.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'ATTRIBUTION.md')) {
             if (Test-Path -LiteralPath $doc) { Copy-Item -LiteralPath $doc -Destination $stageDir }
           }
+
+      - name: Check Windows signing configuration
+        id: sign_cfg
+        shell: pwsh
+        env:
+          REQUIRE_SIGNED: ${{ github.event.inputs.require_signed || inputs.require_signed }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT || secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT || secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ vars.AZURE_CERT_PROFILE || secrets.AZURE_CERT_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $clientId = "$($env:AZURE_CLIENT_ID)".Trim()
+          $tenantId = "$($env:AZURE_TENANT_ID)".Trim()
+          $clientSecret = "$($env:AZURE_CLIENT_SECRET)".Trim()
+          $endpoint = "$($env:AZURE_SIGNING_ENDPOINT)".Trim()
+          $account = "$($env:AZURE_SIGNING_ACCOUNT)".Trim()
+          $profile = "$($env:AZURE_CERT_PROFILE)".Trim()
+
+          $enabled = (-not [string]::IsNullOrWhiteSpace($clientId)) `
+            -and (-not [string]::IsNullOrWhiteSpace($tenantId)) `
+            -and (-not [string]::IsNullOrWhiteSpace($endpoint)) `
+            -and (-not [string]::IsNullOrWhiteSpace($account)) `
+            -and (-not [string]::IsNullOrWhiteSpace($profile))
+          $useOidc = $enabled -and [string]::IsNullOrWhiteSpace($clientSecret)
+
+          $enabledStr = if ($enabled) { 'true' } else { 'false' }
+          $useOidcStr = if ($useOidc) { 'true' } else { 'false' }
+
+          "enabled=$enabledStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "use_oidc=$useOidcStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "endpoint=$endpoint" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "account=$account" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "profile=$profile" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "SIGNING_ENABLED=$enabledStr" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+          if (-not $enabled) {
+            if ($env:REQUIRE_SIGNED -eq 'true') {
+              throw 'Azure Artifact Signing is required (require_signed=true), but signing credentials/configuration are missing.'
+            }
+            Write-Output '::warning::Azure Artifact Signing not configured; building unsigned release artifacts.'
+          } else {
+            $mode = if ($useOidc) { 'OIDC' } else { 'Service Principal' }
+            Write-Output "Azure Artifact Signing enabled ($mode): account=$account, profile=$profile, endpoint=$endpoint"
+          }
+
+      - name: Azure Login (OIDC)
+        if: steps.sign_cfg.outputs.enabled == 'true' && steps.sign_cfg.outputs.use_oidc == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: ${{ secrets.AZURE_SUBSCRIPTION_ID == '' }}
+
+      - name: Sign staged Windows binaries (OIDC)
+        if: steps.sign_cfg.outputs.enabled == 'true' && steps.sign_cfg.outputs.use_oidc == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ steps.sign_cfg.outputs.endpoint }}
+          signing-account-name: ${{ steps.sign_cfg.outputs.account }}
+          certificate-profile-name: ${{ steps.sign_cfg.outputs.profile }}
+          files-folder: ${{ github.workspace }}\dist\AudioStrike-windows-x64
+          files-folder-filter: 'exe,msi'
+          files-folder-recurse: true
+          file-digest: 'SHA256'
+          timestamp-rfc3161: 'http://timestamp.acs.microsoft.com'
+          timestamp-digest: 'SHA256'
+
+      - name: Sign staged Windows binaries (Service Principal)
+        if: steps.sign_cfg.outputs.enabled == 'true' && steps.sign_cfg.outputs.use_oidc != 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ steps.sign_cfg.outputs.endpoint }}
+          signing-account-name: ${{ steps.sign_cfg.outputs.account }}
+          certificate-profile-name: ${{ steps.sign_cfg.outputs.profile }}
+          files-folder: ${{ github.workspace }}\dist\AudioStrike-windows-x64
+          files-folder-filter: 'exe,msi'
+          files-folder-recurse: true
+          file-digest: 'SHA256'
+          timestamp-rfc3161: 'http://timestamp.acs.microsoft.com'
+          timestamp-digest: 'SHA256'
+
+      - name: Verify Authenticode signatures
+        if: steps.sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageDir = 'dist\AudioStrike-windows-x64'
+          $files = @(Get-ChildItem -LiteralPath $stageDir -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi') })
+          if ($files.Count -eq 0) {
+            throw "No staged .exe or .msi files found under $stageDir to verify."
+          }
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid Authenticode signature on $($f.FullName): Status=$($sig.Status) ($($sig.StatusMessage))"
+            }
+            Write-Output "Verified Authenticode signature: $($f.Name) ($($sig.SignerCertificate.Subject))"
+          }
+
+      - name: Package AudioStrike-windows-x64.zip and build-manifest.json
+        shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ steps.sign_cfg.outputs.enabled }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoToml = Get-Content -LiteralPath 'Cargo.toml'
+          $inPkg = $false
+          $version = $null
+          foreach ($line in $cargoToml) {
+            if ($line -match '^\s*\[') { $inPkg = ($line.Trim() -eq '[workspace.package]'); continue }
+            if ($inPkg -and $line -match '^\s*version\s*=\s*"([^"]+)"') { $version = $Matches[1]; break }
+          }
+          if (-not $version) { throw 'Could not determine [workspace.package] version from Cargo.toml' }
+
+          $commit = (git rev-parse HEAD).Trim()
+          $distDir = 'dist'
+          $stageDir = Join-Path $distDir 'AudioStrike-windows-x64'
+          $signed = ($env:SIGNING_ENABLED -eq 'true')
 
           $binaries = @()
           foreach ($name in @('audiostrike.exe', 'audiostrike-cli.exe')) {
@@ -134,6 +259,7 @@ jobs:
             binary_name     = 'audiostrike.exe'
             cli_binary_name = 'audiostrike-cli.exe'
             artifact        = $zipName
+            signed          = $signed
             built_at_utc    = (Get-Date).ToUniversalTime().ToString('o')
             binaries        = $binaries
           }
@@ -156,6 +282,7 @@ jobs:
             artifact        = $zipName
             sha256          = $zipHash
             size            = $zipSize
+            signed          = $signed
             built_at_utc    = $preManifest.built_at_utc
             binaries        = $binaries
           }
