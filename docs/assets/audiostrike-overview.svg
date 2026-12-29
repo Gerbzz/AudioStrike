@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="154" viewBox="0 0 960 154" role="img" aria-labelledby="title desc">
+  <title id="title">Three core workflows in AudioStrike</title>
+  <desc id="desc">Edit multitrack waveforms, shape the mix with inserts and sends, and bounce WAV or lossless audio.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".35">
+      <stop stop-color="#15141c"/>
+      <stop offset=".55" stop-color="#10131d"/>
+      <stop offset="1" stop-color="#0e131c"/>
+    </linearGradient>
+    <radialGradient id="orange">
+      <stop stop-color="#F97316" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#F97316" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue">
+      <stop stop-color="#38BDF8" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="edge"><rect x="1" y="1" width="958" height="152" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <path fill="url(#base)" d="M0 0h960v154H0z"/>
+    <ellipse fill="url(#orange)" cx="153" cy="45" rx="183" ry="110"/>
+    <ellipse fill="url(#blue)" cx="487" cy="39" rx="180" ry="119"/>
+    <ellipse fill="url(#orange)" cx="800" cy="42" rx="150" ry="109"/>
+    <path fill="none" stroke="#fff" stroke-opacity=".17" d="M320 39v76m320-76v76"/>
+    <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="#FB923C" d="M124 48v12m12-21v30m12-24v18m12-35v52m12-44v36m12-29v22m12-16v10"/>
+      <g stroke="#7DD3FC">
+        <path d="M456 30v12m0 12v24M480 30v26m0 12v10M504 30v18m0 12v18"/>
+        <rect x="449" y="42" width="14" height="10" rx="3" fill="#7DD3FC"/>
+        <rect x="473" y="56" width="14" height="10" rx="3" fill="#7DD3FC"/>
+        <rect x="497" y="48" width="14" height="10" rx="3" fill="#7DD3FC"/>
+      </g>
+      <g stroke="#FB923C">
+        <path d="M800 30v30m-13-12 13 13 13-13"/>
+        <path d="M772 60v10a8 8 0 0 0 8 8h40a8 8 0 0 0 8-8V60"/>
+      </g>
+    </g>
+    <g text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="600" fill="#fffaf3">
+      <text x="160" y="122">Edit tracks</text>
+      <text x="480" y="122">Shape mix</text>
+      <text x="800" y="122">Bounce WAV</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="958" height="152" rx="22" stroke="#424858" stroke-width="2" fill="none"/>
+</svg>
